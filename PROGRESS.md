@@ -1,0 +1,42 @@
+# Progress
+
+Shared log for every working session (any chat or tool). Read this first,
+update it last.
+
+**Working agreement:** backend is written by Rahim by hand. Frontend is
+written by Claude, reviewed line by line by Rahim through pull requests.
+Every few sessions Rahim writes one small frontend piece himself.
+
+## Roadmap
+
+| Phase | Goal                                                         | Status  |
+|-------|--------------------------------------------------------------|---------|
+| 0     | Setup: Vite + React + TS, folder structure, API contract     | Done    |
+| 1     | Search box and result list against the mock API              | Next    |
+| 2     | Debounce, loading/error states, TanStack Query, race conditions | Planned |
+| 3     | Autocomplete with keyboard navigation and accessibility      | Planned |
+| 4     | Match highlighting and "Did you mean?"                       | Planned |
+| 5     | Query in the URL and pagination                              | Planned |
+| 6     | Debug panel showing each result's score breakdown            | Planned |
+| 7     | Switch from the mock to the real .NET backend                | Planned |
+
+## Decisions
+
+- **Monorepo** (`web/` + `backend/`): one repo shows the whole product.
+- **Contract first**: `docs/api-contract.md` is the source of truth;
+  `web/src/features/search/types.ts` mirrors it.
+- **Mock stays dumb**: substring match only, so the real search algorithms
+  remain backend work.
+- **Feature folders**: code is grouped by feature (`src/features/search/`),
+  not by file type, so everything about search lives in one place.
+- **oxlint** instead of ESLint: it is the Vite template's current default
+  and is much faster. Rules live in `web/.oxlintrc.json`.
+- **TypeScript strict mode** is on explicitly in `web/tsconfig.app.json`.
+
+## Session log
+
+### 2026-11-04 · Phase 0
+- Scaffolded `web/` with Vite (React + TS), removed the template demo.
+- Added the search contract (`docs/api-contract.md`, `types.ts`).
+- Added the mock API (`mockSearch.ts`, `mockData.ts`).
+- Next: Phase 1, the search page.

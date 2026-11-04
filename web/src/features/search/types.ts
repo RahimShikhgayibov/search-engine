@@ -1,0 +1,47 @@
+/**
+ * API contract between the frontend (web/) and the backend (backend/).
+ *
+ * This file mirrors docs/api-contract.md. If the contract changes,
+ * update both places in the same commit.
+ *
+ *   GET /api/search?q=<query>&page=<page>&pageSize=<pageSize>
+ */
+
+/** A [start, end) character range inside a result's title or snippet. */
+export interface HighlightRange {
+  /** Which text field the range points into. */
+  field: 'title' | 'snippet'
+  /** Index of the first matched character (inclusive). */
+  start: number
+  /** Index just after the last matched character (exclusive). */
+  end: number
+}
+
+/** One document returned by a search. */
+export interface SearchResult {
+  id: string
+  title: string
+  snippet: string
+  /** Relevance score from the ranking algorithm. Higher is better. */
+  score: number
+  highlights: HighlightRange[]
+}
+
+/** Query parameters the frontend sends. */
+export interface SearchRequest {
+  q: string
+  /** 1-based page number. */
+  page: number
+  pageSize: number
+}
+
+/** Body the backend returns. */
+export interface SearchResponse {
+  results: SearchResult[]
+  /** Total number of matches across all pages. */
+  total: number
+  page: number
+  pageSize: number
+  /** How long the search took on the server, in milliseconds. */
+  tookMs: number
+}
