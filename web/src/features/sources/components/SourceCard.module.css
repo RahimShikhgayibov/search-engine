@@ -1,0 +1,144 @@
+.card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.name {
+  min-width: 0;
+  margin: 0;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+/* The dot before the status text. */
+.status::before {
+  width: 7px;
+  height: 7px;
+  content: '';
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.ready {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.indexing {
+  color: var(--accent);
+  background: var(--surface);
+}
+
+.indexing::before {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.failed {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indexing::before {
+    animation: none;
+  }
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.url {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+
+.failure {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+  color: var(--danger);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.button {
+  display: inline-block;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.dangerSolid {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.dangerSolid:hover:not(:disabled) {
+  background: var(--danger);
+  filter: brightness(1.1);
+}
+
+.confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}

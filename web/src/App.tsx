@@ -2,12 +2,14 @@
  * Routes of the app. Every page is rendered inside <Layout> (top bar + nav).
  *
  *   /           search
+ *   /sources    add and manage what gets searched
  *   *           anything else: "page not found"
  */
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { Layout } from './app/Layout'
 import { NotFoundPage } from './app/NotFoundPage'
 import { SearchPage } from './features/search/SearchPage'
+import { SourcesPage } from './features/sources/SourcesPage'
 
 function App() {
   return (
@@ -15,6 +17,7 @@ function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<SearchPage />} />
+          <Route path="sources" element={<SourcesPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

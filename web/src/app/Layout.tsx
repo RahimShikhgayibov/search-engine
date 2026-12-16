@@ -21,6 +21,9 @@ export function Layout() {
             <NavLink to="/" end className={navLinkClass}>
               Search
             </NavLink>
+            <NavLink to="/sources" className={navLinkClass}>
+              Sources
+            </NavLink>
           </nav>
         </div>
       </header>

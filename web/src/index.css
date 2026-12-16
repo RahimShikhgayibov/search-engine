@@ -11,6 +11,9 @@
   --danger: #cf222e;
   --surface: #f6f8fa;
   --mark: #fff1a8;
+  --ok: #1a7f37;
+  --ok-bg: #dafbe1;
+  --danger-bg: #ffebe9;
 
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
@@ -31,6 +34,9 @@
     --danger: #f85149;
     --surface: #161b22;
     --mark: #5a4a00;
+    --ok: #3fb950;
+    --ok-bg: #12261e;
+    --danger-bg: #2d1214;
   }
 }
 
