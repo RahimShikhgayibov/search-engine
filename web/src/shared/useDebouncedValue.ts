@@ -7,10 +7,11 @@
  *
  * Returns the debounced value and a `flush` function that skips the wait
  * (used when the user presses Enter: they clearly want results now).
+ * `flush(next)` applies a specific value at once, e.g. a picked suggestion.
  */
 import { useCallback, useEffect, useState } from 'react'
 
-export function useDebouncedValue<T>(value: T, delayMs: number): readonly [T, () => void] {
+export function useDebouncedValue<T>(value: T, delayMs: number): readonly [T, (next?: T) => void] {
   const [debounced, setDebounced] = useState(value)
 
   useEffect(() => {
@@ -20,7 +21,10 @@ export function useDebouncedValue<T>(value: T, delayMs: number): readonly [T, ()
     return () => clearTimeout(timer)
   }, [value, delayMs])
 
-  const flush = useCallback(() => setDebounced(value), [value])
+  const flush = useCallback(
+    (...args: [next?: T]) => setDebounced(args.length > 0 ? (args[0] as T) : value),
+    [value],
+  )
 
   return [debounced, flush] as const
 }

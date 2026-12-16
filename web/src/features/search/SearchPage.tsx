@@ -5,21 +5,27 @@
  *
  * Phase 2: search as you type. The flow is
  *   text (every key press) -> debounced (300 ms quiet) -> useSearch -> API
+ * Phase 3: autocomplete runs alongside with a shorter debounce:
+ *   text -> debounced (150 ms) -> useSuggestions -> API
  */
 import { useState } from 'react'
 import { useDebouncedValue } from '../../shared/useDebouncedValue'
 import { ResultList } from './components/ResultList'
 import { SearchBar } from './components/SearchBar'
 import { useSearch } from './useSearch'
+import { useSuggestions } from './useSuggestions'
 import styles from './SearchPage.module.css'
 
 const DEBOUNCE_MS = 300
+const SUGGEST_DEBOUNCE_MS = 150
 
 export function SearchPage() {
   // What is in the input right now, updated on every key press.
   const [text, setText] = useState('')
   // What we actually search for: the trimmed text, once typing pauses.
   const [query, flushQuery] = useDebouncedValue(text.trim(), DEBOUNCE_MS)
+  const [prefix] = useDebouncedValue(text.trim(), SUGGEST_DEBOUNCE_MS)
+  const suggestions = useSuggestions(prefix)
 
   const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch(query, 1)
 
@@ -33,7 +39,12 @@ export function SearchPage() {
       <SearchBar
         value={text}
         onChange={setText}
-        onSubmit={flushQuery}
+        onSubmit={() => flushQuery()}
+        onSelectSuggestion={(suggestion) => {
+          setText(suggestion)
+          flushQuery(suggestion)
+        }}
+        suggestions={suggestions}
         isFetching={!isIdle && isFetching}
       />
 

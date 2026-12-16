@@ -9,8 +9,9 @@
  * So switching to the real backend (Phase 7) is a config change, not a
  * code change. See web/.env.example.
  */
-import type { SearchRequest, SearchResponse } from '../types'
+import type { SearchRequest, SearchResponse, SuggestResponse } from '../types'
 import { mockSearch } from './mockSearch'
+import { mockSuggest } from './mockSuggest'
 
 const API_BASE_URL: string | undefined = import.meta.env.VITE_API_BASE_URL
 
@@ -57,4 +58,9 @@ export function search(request: SearchRequest, signal?: AbortSignal): Promise<Se
   if (!usesRealApi) return mockSearch(request, signal)
   const query = toQueryString({ q: request.q, page: request.page, pageSize: request.pageSize })
   return getJson<SearchResponse>(`/api/search?${query}`, signal)
+}
+
+export function suggest(prefix: string, limit: number, signal?: AbortSignal): Promise<SuggestResponse> {
+  if (!usesRealApi) return mockSuggest(prefix, limit, signal)
+  return getJson<SuggestResponse>(`/api/suggest?${toQueryString({ q: prefix, limit })}`, signal)
 }
