@@ -17,8 +17,8 @@ After the frontend is finished, the backend starts.
 | 2     | Debounce, loading/error states, TanStack Query, race conditions | Done    |
 | 3     | Autocomplete with keyboard navigation and accessibility      | Done    |
 | 4     | Match highlighting and "Did you mean?"                       | Done    |
-| 5     | Query in the URL and pagination                              | Next    |
-| 6     | Debug panel showing each result's score breakdown            | Planned |
+| 5     | Query in the URL and pagination                              | Done    |
+| 6     | Debug panel showing each result's score breakdown            | Next    |
 | 7     | Switch from the mock to the real .NET backend                | Planned |
 
 ## Decisions
@@ -40,6 +40,11 @@ After the frontend is finished, the backend starts.
   API; `SearchBar`, `ResultList` and `ResultItem` only receive props.
 - **Search as you type** with a 300 ms debounce (Phase 2). Enter skips the
   wait.
+- **The URL is the source of truth for the search** (Phase 5): `?q=&page=`.
+  Typing *replaces* the history entry, Enter/suggestions/page changes *push*
+  one, so Back steps between real searches, not letters. Plain History API,
+  no router library (one page only).
+- **Page size 5** while the mock has 12 documents; 10 with a real corpus.
 - **TanStack Query** for server data: per-query cache keys fix the race
   condition, outdated requests are cancelled with `AbortSignal`, previous
   results stay visible (dimmed) while the next ones load.
@@ -95,3 +100,12 @@ After the frontend is finished, the backend starts.
 - Contract: optional `didYouMean` on the search response; shown as a
   clickable "Did you mean …?" that searches the correction.
 - Added Vitest and 7 tests for the range-splitting logic.
+
+### 2026-12-16 · Phase 5
+- `useUrlSearchState`: q and page live in the URL; Back/Forward work and
+  the input follows them; tab title shows the query.
+- `Pagination` component with a page window (`1 … 5 6 7 … 20`), keyboard
+  and screen-reader friendly (`aria-current`).
+- Out-of-range pages (`?page=99`) show a "go to first page" link; bad
+  values (`?page=abc`) fall back to page 1.
+- 10 more unit tests (17 total).

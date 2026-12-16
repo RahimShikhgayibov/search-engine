@@ -14,7 +14,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { search } from './api/searchApi'
 
-export const PAGE_SIZE = 10
+/**
+ * Results per page. 5 while the mock has only 12 documents, so pagination
+ * is visible; raise to 10 (the API default) with a real corpus.
+ */
+export const PAGE_SIZE = 5
 
 export function useSearch(q: string, page: number) {
   return useQuery({
