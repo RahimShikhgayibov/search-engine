@@ -68,7 +68,14 @@ export async function mockSearch(request: SearchRequest, signal?: AbortSignal): 
 
       // Trivial score: a title hit counts double. Real ranking lives in the backend.
       const score = titleHits.length * 2 + snippetHits.length
-      matches.push({ ...doc, score, highlights })
+      const result: SearchResult = { ...doc, score, highlights }
+      if (request.explain) {
+        result.explanation = [
+          { label: 'Title matches', value: titleHits.length * 2, detail: `${titleHits.length} × 2` },
+          { label: 'Snippet matches', value: snippetHits.length, detail: `${snippetHits.length} × 1` },
+        ].filter((factor) => factor.value > 0)
+      }
+      matches.push(result)
     }
   }
 

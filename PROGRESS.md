@@ -18,8 +18,29 @@ After the frontend is finished, the backend starts.
 | 3     | Autocomplete with keyboard navigation and accessibility      | Done    |
 | 4     | Match highlighting and "Did you mean?"                       | Done    |
 | 5     | Query in the URL and pagination                              | Done    |
-| 6     | Debug panel showing each result's score breakdown            | Next    |
-| 7     | Switch from the mock to the real .NET backend                | Planned |
+| 6     | Debug panel showing each result's score breakdown            | Done    |
+| 7     | Switch from the mock to the real .NET backend                | Waits for backend |
+
+## Backend plan (Rahim, by hand, in `backend/`)
+
+Each step builds on the previous one. The contract in
+`docs/api-contract.md` says exactly what the API must return.
+
+| Step | Build                                              | Feeds this UI feature            |
+|------|----------------------------------------------------|----------------------------------|
+| 1    | Tokenizer: text -> lowercase words                 | everything                       |
+| 2    | Inverted index: word -> documents (+ positions)    | `/api/search`, `highlights`      |
+| 3    | Ranking: TF-IDF first, then BM25                   | `score`, sort order              |
+| 4    | Fuzzy matching: Levenshtein distance               | typo-tolerant search             |
+| 5    | Trie over the vocabulary                           | `/api/suggest`                   |
+| 6    | Closest vocabulary word for a query                | `didYouMean`                     |
+| 7    | Score explanation per result                       | "Show scoring" panel             |
+| 8    | ASP.NET Core API matching the contract (+ CORS)    | Phase 7: switch off the mock     |
+
+**Open decision:** what the engine searches (the corpus). Leading idea:
+Azerbaijani text (e.g. Wikipedia articles), so fuzzy search has a real
+problem to solve: people type `seher` for `şəhər`, `olke` for `ölkə`.
+Alternatives: programming docs, job postings.
 
 ## Decisions
 
@@ -55,6 +76,9 @@ After the frontend is finished, the backend starts.
   keyboard support. Suggestions debounce at 150 ms (search at 300 ms).
 - **Highlighting trusts nothing** (Phase 4): `shared/highlight.ts` clamps,
   sorts and merges whatever ranges the backend sends, and is unit-tested.
+- **Score explanation is opt-in** (Phase 6): `explain=true` on the request,
+  `explanation` factors on each result. The "Show scoring" switch is
+  remembered in localStorage.
 - **Vitest** for unit tests (`npm test`), the Vite-native test runner.
 - **Mock dev helpers**: searching `!error` makes the mock fail, to see the
   error state; a few hard-coded typos (`fuzy`, `serch`, `rankng`, ...)
@@ -109,3 +133,10 @@ After the frontend is finished, the backend starts.
 - Out-of-range pages (`?page=99`) show a "go to first page" link; bad
   values (`?page=abc`) fall back to page 1.
 - 10 more unit tests (17 total).
+
+### 2026-12-16 · Phase 6
+- Contract: `explain=true` adds `explanation` (factors that sum to `score`).
+- "Show scoring" switch (remembered per browser) shows each result's rank
+  and a bar breakdown of its score; warns if factors don't add up.
+- README rewritten for the finished frontend; backend plan added above.
+- **Frontend done.** Next: backend step 1 (tokenizer), then Phase 7.

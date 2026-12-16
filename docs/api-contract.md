@@ -13,6 +13,7 @@ Change both in the same commit.
 | `q`        | string | yes      |         | The raw text the user typed.  |
 | `page`     | int    | no       | `1`     | 1-based.                      |
 | `pageSize` | int    | no       | `10`    | Max `50`.                     |
+| `explain`  | bool   | no       | `false` | Add `explanation` to results. |
 
 ### Response `200 OK`
 
@@ -55,6 +56,29 @@ Change both in the same commit.
 | `400`  | `q` missing, or `pageSize` out of range | `{ "error": "human-readable reason" }` |
 | `500`  | Unexpected server error                 | `{ "error": "..." }`                 |
 
+### Score explanation (`explain=true`)
+
+With `explain=true`, every result also carries how its score was built.
+The frontend shows it in the debug panel ("Show scoring").
+
+```json
+{
+  "id": "6",
+  "title": "Fuzzy search with tries",
+  "score": 3.0,
+  "highlights": [],
+  "explanation": [
+    { "label": "BM25: 'fuzzy' in title",   "value": 2.1, "detail": "tf=1, idf=1.79, boost=1.2" },
+    { "label": "BM25: 'fuzzy' in snippet", "value": 0.9, "detail": "tf=1, idf=1.79" }
+  ]
+}
+```
+
+- `value`s add up to `score`.
+- `label` is short; `detail` (optional) holds the raw numbers.
+- Factors are free-form: when the ranking changes (TF-IDF -> BM25 ->
+  fuzzy penalties, ...), only the backend changes.
+
 ## `GET /api/suggest`
 
 Autocomplete: completions for what the user has typed so far.
@@ -77,6 +101,3 @@ Autocomplete: completions for what the user has typed so far.
 - An empty list is a valid answer.
 - Errors: same shape as `/api/search`.
 
-## Planned (not yet implemented)
-
-- Score breakdown for the debug panel (Phase 6)

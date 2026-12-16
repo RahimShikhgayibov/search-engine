@@ -15,6 +15,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useDebouncedValue } from '../../shared/useDebouncedValue'
+import { usePersistentFlag } from '../../shared/usePersistentFlag'
 import { useUrlSearchState } from '../../shared/useUrlSearchState'
 import { Pagination } from './components/Pagination'
 import { ResultList } from './components/ResultList'
@@ -55,7 +56,10 @@ export function SearchPage() {
   const prefix = useDebouncedValue(text.trim(), SUGGEST_DEBOUNCE_MS)
   const suggestions = useSuggestions(prefix)
 
-  const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch(q, page)
+  // Debug mode: ask the backend to explain each score and show it.
+  const [showScoring, setShowScoring] = usePersistentFlag('search-engine:show-scoring')
+
+  const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch(q, page, showScoring)
 
   /** Search a value right now, as a new history entry. */
   function searchFor(value: string) {
@@ -75,7 +79,13 @@ export function SearchPage() {
 
   return (
     <main className={styles.page}>
-      <h1 className={styles.heading}>Search Engine</h1>
+      <header className={styles.header}>
+        <h1 className={styles.heading}>Search Engine</h1>
+        <label className={styles.toggle}>
+          <input type="checkbox" checked={showScoring} onChange={(event) => setShowScoring(event.target.checked)} />
+          Show scoring
+        </label>
+      </header>
       <SearchBar
         value={text}
         onChange={setText}
@@ -110,7 +120,7 @@ export function SearchPage() {
       {!isIdle && !error && data && !isPastLastPage && (
         // Previous results stay visible but dimmed while new ones load.
         <div className={isPlaceholderData ? styles.stale : undefined} aria-busy={isPlaceholderData}>
-          <ResultList response={data} query={q} onSearchInstead={searchFor} />
+          <ResultList response={data} query={q} onSearchInstead={searchFor} showScoring={showScoring} />
           <Pagination page={page} total={data.total} pageSize={PAGE_SIZE} onPageChange={goToPage} />
         </div>
       )}

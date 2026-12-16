@@ -4,9 +4,27 @@
   padding: 48px 16px;
 }
 
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
 .heading {
-  margin: 0 0 20px;
+  margin: 0;
   font-size: 1.8rem;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 .hint {

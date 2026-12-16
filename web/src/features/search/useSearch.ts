@@ -20,10 +20,11 @@ import { search } from './api/searchApi'
  */
 export const PAGE_SIZE = 5
 
-export function useSearch(q: string, page: number) {
+export function useSearch(q: string, page: number, explain = false) {
   return useQuery({
-    queryKey: ['search', q, page],
-    queryFn: ({ signal }) => search({ q, page, pageSize: PAGE_SIZE }, signal),
+    // `explain` is part of the key: explained and plain answers differ.
+    queryKey: ['search', q, page, explain],
+    queryFn: ({ signal }) => search({ q, page, pageSize: PAGE_SIZE, explain }, signal),
     // Don't call the API for an empty query.
     enabled: q.length > 0,
     // While the next query loads, keep showing the previous results
