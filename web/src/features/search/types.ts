@@ -5,6 +5,7 @@
  * update both places in the same commit.
  *
  *   GET /api/search?q=<query>&page=<page>&pageSize=<pageSize>
+ *   GET /api/suggest?q=<prefix>&limit=<limit>
  */
 
 /** A [start, end) character range inside a result's title or snippet. */
@@ -44,4 +45,10 @@ export interface SearchResponse {
   pageSize: number
   /** How long the search took on the server, in milliseconds. */
   tookMs: number
+}
+
+/** Body of GET /api/suggest: completions for what the user is typing. */
+export interface SuggestResponse {
+  /** Best first. At most `limit` items. */
+  suggestions: string[]
 }

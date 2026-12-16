@@ -49,8 +49,29 @@ Change both in the same commit.
 | `400`  | `q` missing, or `pageSize` out of range | `{ "error": "human-readable reason" }` |
 | `500`  | Unexpected server error                 | `{ "error": "..." }`                 |
 
+## `GET /api/suggest`
+
+Autocomplete: completions for what the user has typed so far.
+
+### Query parameters
+
+| Name    | Type   | Required | Default | Notes                         |
+|---------|--------|----------|---------|-------------------------------|
+| `q`     | string | yes      |         | The prefix typed so far.      |
+| `limit` | int    | no       | `5`     | Max `10`.                     |
+
+### Response `200 OK`
+
+```json
+{ "suggestions": ["fuzzy", "fuzzy logic for ranking"] }
+```
+
+- Best suggestion first. The backend decides what "best" means
+  (frequency, popularity, a trie walk, ...).
+- An empty list is a valid answer.
+- Errors: same shape as `/api/search`.
+
 ## Planned (not yet implemented)
 
-- `GET /api/suggest?q=` for autocomplete (Phase 3)
 - `didYouMean` field on the search response (Phase 4)
 - Score breakdown for the debug panel (Phase 6)

@@ -15,8 +15,8 @@ After the frontend is finished, the backend starts.
 | 0     | Setup: Vite + React + TS, folder structure, API contract     | Done    |
 | 1     | Search box and result list against the mock API              | Done    |
 | 2     | Debounce, loading/error states, TanStack Query, race conditions | Done    |
-| 3     | Autocomplete with keyboard navigation and accessibility      | Next    |
-| 4     | Match highlighting and "Did you mean?"                       | Planned |
+| 3     | Autocomplete with keyboard navigation and accessibility      | Done    |
+| 4     | Match highlighting and "Did you mean?"                       | Next    |
 | 5     | Query in the URL and pagination                              | Planned |
 | 6     | Debug panel showing each result's score breakdown            | Planned |
 | 7     | Switch from the mock to the real .NET backend                | Planned |
@@ -45,6 +45,9 @@ After the frontend is finished, the backend starts.
   results stay visible (dimmed) while the next ones load.
 - **One API module** (`api/searchApi.ts`): mock when `VITE_API_BASE_URL` is
   empty, real backend when it is set. Switching is config, not code.
+- **Autocomplete as an ARIA combobox** (Phase 3): input `role="combobox"` +
+  `role="listbox"`, `aria-activedescendant` for the active option; full
+  keyboard support. Suggestions debounce at 150 ms (search at 300 ms).
 - **Mock dev helper**: searching `!error` makes the mock fail, to see the
   error state.
 
@@ -74,3 +77,10 @@ After the frontend is finished, the backend starts.
 - `searchApi.ts` switches between mock and real API via `.env`
   (`web/.env.example`).
 - Error state with a "Try again" button; dimmed old results while loading.
+
+### 2026-12-16 · Phase 3
+- New endpoint in the contract: `GET /api/suggest?q=&limit=`.
+- Naive mock (`mockSuggest.ts`): words that start with the prefix. The real
+  one (trie + ranking) is backend work.
+- `SearchBar` is now a combobox: ArrowUp/Down, Enter, Escape, mouse; the
+  completion part of each suggestion is bold.
