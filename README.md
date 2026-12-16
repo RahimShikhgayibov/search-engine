@@ -1,12 +1,13 @@
 # Search Engine
 
-A search engine built from scratch: fuzzy matching, ranking and a web UI.
-No Elasticsearch, no search library: the indexing and ranking algorithms are
-written by hand.
+A personal search engine built from scratch: search your own PDFs, text
+files, Obsidian notes and chosen websites in one place.
+No Elasticsearch, no search library: indexing, ranking, fuzzy matching and
+crawling are written by hand.
 
 | Part       | Folder      | Stack                                   | Status                         |
 |------------|-------------|-----------------------------------------|--------------------------------|
-| Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query | Done (runs on a mock API)      |
+| Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query, React Router | In progress (runs on a mock API) |
 | Backend    | `backend/`  | .NET                                    | Next                           |
 
 The two halves talk only through the contract in
@@ -15,6 +16,8 @@ the frontend runs against a deliberately naive in-browser mock.
 
 ## What the UI does
 
+- **Search across sources**: every result shows where it comes from (PDF
+  and page, note path, or web page) and can be limited to one source
 - **Search as you type**, with debouncing and cancelled stale requests
 - **Autocomplete** with full keyboard support (accessible combobox)
 - **Highlighted matches** in titles and snippets
@@ -25,7 +28,8 @@ the frontend runs against a deliberately naive in-browser mock.
   built, the window into the ranking algorithm
 
 Try in the mock: `fuzzy`, `search`, `e` (several pages), `fuzy` (Did you
-mean), `!error` (error state).
+mean), `!error` (error state). The mock starts with three demo sources: an
+Obsidian vault, course PDFs and a website.
 
 ## Run the frontend
 

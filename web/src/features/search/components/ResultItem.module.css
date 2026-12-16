@@ -3,10 +3,56 @@
   border-bottom: 1px solid var(--border);
 }
 
+.origin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.badge {
+  flex: none;
+  padding: 1px 5px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.sourceName {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+/* Long paths and URLs shrink with "…" instead of widening the page. */
+.location {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .title {
   margin: 0 0 4px;
   font-size: 1.1rem;
   color: var(--accent);
+}
+
+.title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.title a:hover {
+  text-decoration: underline;
 }
 
 .snippet {

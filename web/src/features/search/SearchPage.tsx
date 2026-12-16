@@ -4,8 +4,8 @@
  *   SearchBar  --(text)-->  SearchPage  --(response)-->  ResultList
  *
  * Where each piece of state lives:
- *   text      the input's content, changes on every key press (React state)
- *   q, page   the search actually run, kept in the URL (?q=...&page=...)
+ *   text               the input's content, changes on every key press
+ *   q, page, source    the search actually run, kept in the URL
  *
  * Flows:
  *   typing      -> 300 ms pause -> URL replaced (q, page 1) -> useSearch
@@ -20,6 +20,7 @@ import { useUrlSearchState } from '../../shared/useUrlSearchState'
 import { Pagination } from './components/Pagination'
 import { ResultList } from './components/ResultList'
 import { SearchBar } from './components/SearchBar'
+import { SourceFilter } from './components/SourceFilter'
 import { PAGE_SIZE, useSearch } from './useSearch'
 import { useSuggestions } from './useSuggestions'
 import styles from './SearchPage.module.css'
@@ -28,7 +29,7 @@ const SEARCH_DEBOUNCE_MS = 300
 const SUGGEST_DEBOUNCE_MS = 150
 
 export function SearchPage() {
-  const [{ q, page }, setSearchState] = useUrlSearchState()
+  const [{ q, page, source }, setSearchState] = useUrlSearchState()
   const [text, setText] = useState(q)
 
   // Back/Forward changed q: show it in the input too. This is React's
@@ -44,9 +45,9 @@ export function SearchPage() {
   useEffect(() => {
     const trimmed = text.trim()
     if (trimmed === q) return
-    const timer = setTimeout(() => setSearchState({ q: trimmed, page: 1 }, 'replace'), SEARCH_DEBOUNCE_MS)
+    const timer = setTimeout(() => setSearchState({ q: trimmed, page: 1, source }, 'replace'), SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [text, q, setSearchState])
+  }, [text, q, source, setSearchState])
 
   // Tab title follows the search, so browser history is readable.
   useEffect(() => {
@@ -59,17 +60,26 @@ export function SearchPage() {
   // Debug mode: ask the backend to explain each score and show it.
   const [showScoring, setShowScoring] = usePersistentFlag('search-engine:show-scoring')
 
-  const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch(q, page, showScoring)
+  const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch({
+    q,
+    page,
+    source,
+    explain: showScoring,
+  })
 
   /** Search a value right now, as a new history entry. */
   function searchFor(value: string) {
     setText(value)
-    setSearchState({ q: value.trim(), page: 1 }, 'push')
+    setSearchState({ q: value.trim(), page: 1, source }, 'push')
   }
 
   function goToPage(next: number) {
-    setSearchState({ q, page: next }, 'push')
+    setSearchState({ q, page: next, source }, 'push')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function changeSource(next: string) {
+    setSearchState({ q, page: 1, source: next }, 'push')
   }
 
   // No query means nothing to search: the request is disabled.
@@ -79,13 +89,7 @@ export function SearchPage() {
 
   return (
     <main className={styles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.heading}>Search Engine</h1>
-        <label className={styles.toggle}>
-          <input type="checkbox" checked={showScoring} onChange={(event) => setShowScoring(event.target.checked)} />
-          Show scoring
-        </label>
-      </header>
+      <h1 className={styles.visuallyHidden}>Search</h1>
       <SearchBar
         value={text}
         onChange={setText}
@@ -95,7 +99,15 @@ export function SearchPage() {
         isFetching={!isIdle && isFetching}
       />
 
-      {isIdle && <p className={styles.hint}>Start typing to search.</p>}
+      <div className={styles.toolbar}>
+        <SourceFilter value={source} onChange={changeSource} />
+        <label className={styles.toggle}>
+          <input type="checkbox" checked={showScoring} onChange={(event) => setShowScoring(event.target.checked)} />
+          Show scoring
+        </label>
+      </div>
+
+      {isIdle && <p className={styles.hint}>Start typing to search your notes, files and sites.</p>}
 
       {!isIdle && error && (
         <div className={styles.error} role="alert">

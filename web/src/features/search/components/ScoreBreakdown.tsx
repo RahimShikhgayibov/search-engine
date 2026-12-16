@@ -8,7 +8,7 @@
  * Each bar is that factor's share of the score. This is where the backend's
  * ranking (TF-IDF, BM25, fuzzy penalties) becomes visible.
  */
-import type { ScoreFactor } from '../types'
+import type { ScoreFactor } from '../../../api/types'
 import styles from './ScoreBreakdown.module.css'
 
 interface ScoreBreakdownProps {
