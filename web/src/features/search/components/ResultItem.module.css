@@ -40,6 +40,13 @@
   white-space: nowrap;
 }
 
+.external {
+  flex: none;
+  padding: 0 4px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
 .title {
   margin: 0 0 4px;
   font-size: 1.1rem;

@@ -50,7 +50,13 @@ export function ResultList({ response, query, onSearchInstead, showScoring }: Re
         an index key would make React reuse the wrong item.
       */}
       {response.results.map((result, index) => (
-        <ResultItem key={result.id} result={result} rank={firstRank + index} showScoring={showScoring} />
+        <ResultItem
+          key={result.id}
+          result={result}
+          query={query}
+          rank={firstRank + index}
+          showScoring={showScoring}
+        />
       ))}
     </section>
   )

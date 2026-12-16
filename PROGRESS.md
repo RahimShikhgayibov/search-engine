@@ -25,7 +25,7 @@ After the frontend is finished, the backend starts.
 | 6     | Debug panel showing each result's score breakdown            | Done    |
 | 8     | Sources in the contract; source labels and filter on results | Done    |
 | 9     | Sources page: upload files / vault, add websites, status     | Done    |
-| 10    | Document viewer: open notes, PDFs at the right page, sites   | Next    |
+| 10    | Document viewer: open notes, PDFs at the right page, sites   | Done    |
 | 7     | Switch from the mock to the real .NET backend                | Waits for backend |
 
 ## Backend plan (Rahim, by hand, in `backend/`)
@@ -96,6 +96,10 @@ and cites them.
   again. Status polls every 2 s while indexing; when what is searchable
   changes, cached searches and suggestions are refetched.
 - **Inline delete confirmation** instead of a browser pop-up.
+- **Every result opens in the viewer** (Phase 10), which shows the full text
+  with matches marked and buttons to open the original: the web page, the
+  PDF at the matching page (`#page=N`), or the note in Obsidian
+  (`obsidian://open?vault=...&file=...`). Web results also get a direct ↗.
 - **Vitest** for unit tests (`npm test`).
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
   `serch`, `seher` return "Did you mean?"; a website URL containing `fail`
@@ -138,3 +142,13 @@ and cites them.
 - Search results and suggestions refresh when sources change.
 - 38 unit tests.
 - Next: Phase 10, the document viewer.
+
+### 2026-12-16 · Phase 10
+- `/documents/:id?q=` viewer: source and location, full text with matches,
+  "Match 2 of 5" bar with Previous/Next (sticky, scrolls to each match),
+  "Open page ↗", "Open PDF at page N ↗", "Open in Obsidian".
+- Result titles link to the viewer, keeping the query; ↗ for live pages.
+- Not-found state for deleted documents.
+- 44 unit tests.
+- **Frontend for personal sources done.** Next: backend (see plan above),
+  then Phase 7.

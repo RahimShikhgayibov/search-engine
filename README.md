@@ -7,7 +7,7 @@ crawling are written by hand.
 
 | Part       | Folder      | Stack                                   | Status                         |
 |------------|-------------|-----------------------------------------|--------------------------------|
-| Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query, React Router | In progress (runs on a mock API) |
+| Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query, React Router | Done (runs on a mock API) |
 | Backend    | `backend/`  | .NET                                    | Next                           |
 
 The two halves talk only through the contract in
@@ -20,6 +20,8 @@ the frontend runs against a deliberately naive in-browser mock.
   vault folder, or a website to crawl; live indexing status
 - **Search across sources**: every result shows where it comes from (PDF
   and page, note path, or web page) and can be limited to one source
+- **Document viewer**: full text with matches marked and Previous/Next;
+  open the original page, the PDF at the right page, or the note in Obsidian
 - **Search as you type**, with debouncing and cancelled stale requests
 - **Autocomplete** with full keyboard support (accessible combobox)
 - **Highlighted matches** in titles and snippets
