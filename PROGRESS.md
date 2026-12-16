@@ -24,8 +24,8 @@ After the frontend is finished, the backend starts.
 | 5     | Query in the URL and pagination                              | Done    |
 | 6     | Debug panel showing each result's score breakdown            | Done    |
 | 8     | Sources in the contract; source labels and filter on results | Done    |
-| 9     | Sources page: upload files / vault, add websites, status     | Next    |
-| 10    | Document viewer: open notes, PDFs at the right page, sites   | Planned |
+| 9     | Sources page: upload files / vault, add websites, status     | Done    |
+| 10    | Document viewer: open notes, PDFs at the right page, sites   | Next    |
 | 7     | Switch from the mock to the real .NET backend                | Waits for backend |
 
 ## Backend plan (Rahim, by hand, in `backend/`)
@@ -90,6 +90,12 @@ and cites them.
   merges whatever ranges the backend sends.
 - **Score explanation is opt-in**: `explain=true`; "Show scoring" switch
   remembered in localStorage.
+- **Sources page** (Phase 9): three add modes (files with drag & drop,
+  Obsidian vault via a folder picker, website). The browser filters what it
+  sends (vault: `.md` only, no `.obsidian/`/`.trash/`); the backend checks
+  again. Status polls every 2 s while indexing; when what is searchable
+  changes, cached searches and suggestions are refetched.
+- **Inline delete confirmation** instead of a browser pop-up.
 - **Vitest** for unit tests (`npm test`).
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
   `serch`, `seher` return "Did you mean?"; a website URL containing `fail`
@@ -121,3 +127,14 @@ and cites them.
   (`?source=`).
 - 32 unit tests.
 - Next: Phase 9, the Sources page.
+
+### 2026-12-16 · Phase 9
+- `/sources` page with nav link: add files (drag & drop, skipped files
+  listed), an Obsidian vault (folder picker, notes counted before upload,
+  vault name for obsidian:// links) or a website (start URL, max pages).
+- Source cards: kind, details, document count, live status (Indexing… /
+  Ready / Failed + reason), "Search this source", Re-index / Re-crawl,
+  Delete with inline confirm.
+- Search results and suggestions refresh when sources change.
+- 38 unit tests.
+- Next: Phase 10, the document viewer.

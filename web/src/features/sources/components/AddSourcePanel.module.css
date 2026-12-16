@@ -1,0 +1,66 @@
+.panel {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.heading {
+  margin: 0 0 12px;
+  font-size: 1.15rem;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Segmented control: three buttons that behave like radio buttons. */
+.modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.mode {
+  padding: 6px 14px;
+  font-size: 0.9rem;
+  color: var(--muted);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mode:hover {
+  color: var(--text);
+}
+
+/* Keyboard focus lands on the hidden radio; show it on its label. */
+.mode:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.modeActive {
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--accent);
+}
+
+.modeActive:hover {
+  color: #ffffff;
+}
+
+.hint {
+  margin: 8px 0 14px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}

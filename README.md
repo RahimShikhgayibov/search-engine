@@ -16,6 +16,8 @@ the frontend runs against a deliberately naive in-browser mock.
 
 ## What the UI does
 
+- **Add your own sources**: PDF/TXT/MD files (drag & drop), an Obsidian
+  vault folder, or a website to crawl; live indexing status
 - **Search across sources**: every result shows where it comes from (PDF
   and page, note path, or web page) and can be limited to one source
 - **Search as you type**, with debouncing and cancelled stale requests
@@ -29,7 +31,8 @@ the frontend runs against a deliberately naive in-browser mock.
 
 Try in the mock: `fuzzy`, `search`, `e` (several pages), `fuzy` (Did you
 mean), `!error` (error state). The mock starts with three demo sources: an
-Obsidian vault, course PDFs and a website.
+Obsidian vault, course PDFs and a website. Uploaded `.md`/`.txt` files are
+really searchable in the mock; uploads are forgotten on page reload.
 
 ## Run the frontend
 
