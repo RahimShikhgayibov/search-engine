@@ -7,10 +7,14 @@ update it last.
 an Obsidian vault and chosen websites, with indexing and ranking written
 from scratch.
 
-**Working agreement:** backend is written by Rahim by hand. Frontend is
-written by Claude, one pull request per phase, and merged by Claude.
-Rahim reviews the frontend when he chooses to (ask in the chat).
-After the frontend is finished, the backend starts.
+**Working agreement:**
+- Frontend: written by Claude, one PR per phase, merged by Claude. Rahim
+  reviews it when he chooses to (ask in the chat).
+- Backend (from 2026-12-16): written by Claude in **C++20**, one PR per
+  step. Rahim must understand the business reason and the logic of the
+  code: Claude explains each step in the chat (and each new C++ idea the
+  first time it appears), Rahim reviews the PR, and **the PR is merged only
+  after Rahim approves it**.
 
 ## Roadmap
 
@@ -35,17 +39,17 @@ Each step builds on the previous one. The contract in
 
 | Step | Build                                                      | Feeds this UI feature            |
 |------|------------------------------------------------------------|----------------------------------|
-| 1    | Tokenizer: text -> lowercase words (Azerbaijani-aware)     | everything                       |
+| 1    | Tokenizer: text -> folded words (Azerbaijani-aware) — **in review** | everything                       |
 | 2    | Inverted index: word -> documents (+ positions)            | `/api/search`, `highlights`      |
 | 3    | Ranking: TF-IDF first, then BM25                           | `score`, sort order              |
-| 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page (a PDF library is fine: parsing is not the algorithm) | `/api/sources/upload` |
+| 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) | `/api/sources/upload` |
 | 5    | Background indexing + sources storage (status, counts)     | Sources page, polling            |
 | 6    | Fuzzy matching: Levenshtein distance                       | typo-tolerant search             |
 | 7    | Trie over the vocabulary                                   | `/api/suggest`                   |
 | 8    | Closest vocabulary word for a query                        | `didYouMean`                     |
-| 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text | `/api/sources/website` |
+| 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo; maybe a separate service, decided then) | `/api/sources/website` |
 | 10   | Score explanation per result                               | "Show scoring" panel             |
-| 11   | ASP.NET Core API matching the contract (+ CORS)            | Phase 7: switch off the mock     |
+| 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) | Phase 7: switch off the mock     |
 
 Later, optional: **RAG** ("ask a question" over your sources). The search
 engine is the retrieval half; an LLM writes the answer from the top results
@@ -101,6 +105,27 @@ and cites them.
   PDF at the matching page (`#page=N`), or the note in Obsidian
   (`obsidian://open?vault=...&file=...`). Web results also get a direct ↗.
 - **Vitest** for unit tests (`npm test`).
+- **Backend language: C++20** (decided 2026-12-16, after first trying C#).
+  Why: the goal is an *optimal* engine with full control over data
+  structures and memory (posting lists, compression, mmap), and it builds on
+  Rahim's C++ track (competitive programming, mini-STL, memory management).
+  Rust was the runner-up (memory safety from the compiler); C# stays for
+  other projects. Safety net: modern C++ (RAII, smart pointers,
+  `string_view`, no manual new/delete), `-Werror` with strict warnings, and
+  every test run under AddressSanitizer + UndefinedBehaviorSanitizer in CI.
+- **Backend stack**: CMake, GoogleTest, utf8proc (Unicode); later Poppler
+  (PDF), libcurl + gumbo (crawler), cpp-httplib + nlohmann/json (API).
+  All from the system package manager (Ubuntu / WSL on Windows).
+- **Backend layout**: `include/search/...` public headers, `src/...`
+  implementation, `tests/...` GoogleTest. One library, `search_core`; the
+  API will be a separate executable linking it.
+- **Folding** (step 1): every word is stored and searched in a plain form:
+  lowercase, accents dropped, `ə`->`e`, `ı`->`i` (`Şəhər` -> `seher`).
+  A query typed without Azerbaijani letters finds text written with them.
+- **Offsets**: tokens keep byte offsets into the original UTF-8 text; the API
+  converts them to UTF-16 indexes for the frontend (contract updated).
+- **CI**: GitHub Actions runs backend tests (sanitizer build + release
+  build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
   `serch`, `seher` return "Did you mean?"; a website URL containing `fail`
   ends in the `failed` state.
@@ -152,3 +177,15 @@ and cites them.
 - 44 unit tests.
 - **Frontend for personal sources done.** Next: backend (see plan above),
   then Phase 7.
+
+### 2026-12-16 · Backend step 1: tokenizer in C++ (PR open, waiting for review)
+- Language decision: C++20 (see Decisions). The first C# attempt (PR #10)
+  was closed unmerged.
+- `search::text::tokenize(text)`: words = runs of letters/digits (+ their
+  combining accents); each `Token` has `term` (folded), `position`, and
+  `start`/`length` in bytes of the original text. Invalid UTF-8 bytes are
+  skipped.
+- `search::text::fold(word)`: NFD decomposition (utf8proc) -> drop combining
+  marks -> `ə`/`ı` mapping -> lowercase. Throws on invalid UTF-8.
+- 16 GoogleTest tests; clean under ASan + UBSan and `-Werror`.
+- Contract: highlight offsets are UTF-16 code units.

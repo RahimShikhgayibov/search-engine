@@ -80,6 +80,9 @@ must allow its origin (e.g. `http://localhost:5173`).
 - `highlights`: `[start, end)` character ranges inside `title` or `snippet`.
   The backend decides what counts as a match (exact, fuzzy, stemmed, ...).
   Ranges may be unsorted or overlap; the frontend merges them.
+  **Offsets count UTF-16 code units** (JavaScript string indexes): `ş`, `ə`
+  count as 1, an emoji as 2. The C++ backend works in UTF-8 bytes
+  internally and converts before answering.
 - `source`: `{ id, name, kind }`, plus `vaultName` for Obsidian sources.
 - `location` says where the document lives, so the UI can open it:
 
@@ -222,7 +225,7 @@ The full text of one document, for the viewer.
 - `content`: the document's text. Markdown is returned as written;
   PDFs return their extracted text.
 - `highlights`: `[start, end)` matches of `q` inside `content` (empty
-  without `q`).
+  without `q`), in UTF-16 code units like the search highlights.
 - `fileUrl`: PDFs only, e.g. `/api/documents/5/file`; the UI opens it at
   `#page=N`.
 

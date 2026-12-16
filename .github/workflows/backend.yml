@@ -1,0 +1,38 @@
+name: backend
+
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/backend.yml']
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          # Debug + AddressSanitizer + UndefinedBehaviorSanitizer:
+          # memory errors and undefined behaviour make the tests fail.
+          - name: sanitizers
+            build_type: Debug
+            sanitize: 'ON'
+          # The optimized build, as it will run for real.
+          - name: release
+            build_type: Release
+            sanitize: 'OFF'
+    name: ${{ matrix.name }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ cmake pkg-config libutf8proc-dev libgtest-dev
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DSEARCH_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
