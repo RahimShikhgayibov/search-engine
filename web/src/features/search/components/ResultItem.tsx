@@ -1,10 +1,9 @@
 /**
  * One search result: title, snippet and score.
- *
- * Highlighting the matched words comes in Phase 4. For now the text is
- * shown as-is, even though `result.highlights` already arrives from the API.
+ * The parts the backend reports as matches are highlighted.
  */
 import type { SearchResult } from '../types'
+import { HighlightedText } from './HighlightedText'
 import styles from './ResultItem.module.css'
 
 interface ResultItemProps {
@@ -12,10 +11,17 @@ interface ResultItemProps {
 }
 
 export function ResultItem({ result }: ResultItemProps) {
+  const titleRanges = result.highlights.filter((h) => h.field === 'title')
+  const snippetRanges = result.highlights.filter((h) => h.field === 'snippet')
+
   return (
     <article className={styles.item}>
-      <h2 className={styles.title}>{result.title}</h2>
-      <p className={styles.snippet}>{result.snippet}</p>
+      <h2 className={styles.title}>
+        <HighlightedText text={result.title} ranges={titleRanges} />
+      </h2>
+      <p className={styles.snippet}>
+        <HighlightedText text={result.snippet} ranges={snippetRanges} />
+      </p>
       <span className={styles.score}>score {result.score}</span>
     </article>
   )

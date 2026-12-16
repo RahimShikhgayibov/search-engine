@@ -13,6 +13,16 @@
   margin: 0 0 6px;
 }
 
+/* Matched words: bold with a soft background, readable in both themes. */
+.item mark {
+  padding: 0 1px;
+  font-weight: 700;
+  /* Plain text colour, not the title's blue: blue on the mark is hard to read. */
+  color: var(--text);
+  background: var(--mark);
+  border-radius: 3px;
+}
+
 .score {
   font-family: var(--mono);
   font-size: 0.8rem;

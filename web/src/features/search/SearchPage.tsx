@@ -29,6 +29,12 @@ export function SearchPage() {
 
   const { data, error, isPending, isFetching, isPlaceholderData, refetch } = useSearch(query, 1)
 
+  /** Put a value in the box and search it immediately (suggestions, "Did you mean"). */
+  function searchFor(value: string) {
+    setText(value)
+    flushQuery(value)
+  }
+
   // `isPending` is true while there is no data at all for this key yet.
   // For an empty query the request is disabled, so we treat it as idle.
   const isIdle = query === ''
@@ -40,10 +46,7 @@ export function SearchPage() {
         value={text}
         onChange={setText}
         onSubmit={() => flushQuery()}
-        onSelectSuggestion={(suggestion) => {
-          setText(suggestion)
-          flushQuery(suggestion)
-        }}
+        onSelectSuggestion={searchFor}
         suggestions={suggestions}
         isFetching={!isIdle && isFetching}
       />
@@ -64,7 +67,7 @@ export function SearchPage() {
       {!isIdle && !error && data && (
         // Previous results stay visible but dimmed while new ones load.
         <div className={isPlaceholderData ? styles.stale : undefined} aria-busy={isPlaceholderData}>
-          <ResultList response={data} query={query} />
+          <ResultList response={data} query={query} onSearchInstead={searchFor} />
         </div>
       )}
     </main>

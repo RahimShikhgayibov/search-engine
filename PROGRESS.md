@@ -16,8 +16,8 @@ After the frontend is finished, the backend starts.
 | 1     | Search box and result list against the mock API              | Done    |
 | 2     | Debounce, loading/error states, TanStack Query, race conditions | Done    |
 | 3     | Autocomplete with keyboard navigation and accessibility      | Done    |
-| 4     | Match highlighting and "Did you mean?"                       | Next    |
-| 5     | Query in the URL and pagination                              | Planned |
+| 4     | Match highlighting and "Did you mean?"                       | Done    |
+| 5     | Query in the URL and pagination                              | Next    |
 | 6     | Debug panel showing each result's score breakdown            | Planned |
 | 7     | Switch from the mock to the real .NET backend                | Planned |
 
@@ -48,8 +48,12 @@ After the frontend is finished, the backend starts.
 - **Autocomplete as an ARIA combobox** (Phase 3): input `role="combobox"` +
   `role="listbox"`, `aria-activedescendant` for the active option; full
   keyboard support. Suggestions debounce at 150 ms (search at 300 ms).
-- **Mock dev helper**: searching `!error` makes the mock fail, to see the
-  error state.
+- **Highlighting trusts nothing** (Phase 4): `shared/highlight.ts` clamps,
+  sorts and merges whatever ranges the backend sends, and is unit-tested.
+- **Vitest** for unit tests (`npm test`), the Vite-native test runner.
+- **Mock dev helpers**: searching `!error` makes the mock fail, to see the
+  error state; a few hard-coded typos (`fuzy`, `serch`, `rankng`, ...)
+  return a "Did you mean?" answer.
 
 ## Session log
 
@@ -84,3 +88,10 @@ After the frontend is finished, the backend starts.
   one (trie + ranking) is backend work.
 - `SearchBar` is now a combobox: ArrowUp/Down, Enter, Escape, mouse; the
   completion part of each suggestion is bold.
+
+### 2026-12-16 · Phase 4
+- Matched words are highlighted with `<mark>` (`HighlightedText`), using the
+  `highlights` ranges from the API.
+- Contract: optional `didYouMean` on the search response; shown as a
+  clickable "Did you mean …?" that searches the correction.
+- Added Vitest and 7 tests for the range-splitting logic.
