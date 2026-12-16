@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The search engine itself: tokenizing, indexing, ranking, fuzzy matching.
+    Plain C#, no web framework, so it can be tested on its own.
+    TargetFramework, Nullable etc. come from Directory.Build.props.
+  -->
+
+</Project>

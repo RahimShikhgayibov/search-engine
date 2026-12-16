@@ -8,7 +8,7 @@ crawling are written by hand.
 | Part       | Folder      | Stack                                   | Status                         |
 |------------|-------------|-----------------------------------------|--------------------------------|
 | Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query, React Router | Done (runs on a mock API) |
-| Backend    | `backend/`  | .NET                                    | Next                           |
+| Backend    | `backend/`  | .NET 10, xUnit                          | In progress (step 1: tokenizer) |
 
 The two halves talk only through the contract in
 [`docs/api-contract.md`](docs/api-contract.md). Until the backend exists,
@@ -49,6 +49,13 @@ Scripts: `npm run dev`, `npm run build`, `npm test`, `npm run lint`,
 
 To use the real backend instead of the mock, copy `web/.env.example` to
 `web/.env.local` and set `VITE_API_BASE_URL` (e.g. `http://localhost:5000`).
+
+## Run the backend tests
+
+```bash
+cd backend
+dotnet test
+```
 
 ## Project log
 

@@ -7,10 +7,13 @@ update it last.
 an Obsidian vault and chosen websites, with indexing and ranking written
 from scratch.
 
-**Working agreement:** backend is written by Rahim by hand. Frontend is
-written by Claude, one pull request per phase, and merged by Claude.
-Rahim reviews the frontend when he chooses to (ask in the chat).
-After the frontend is finished, the backend starts.
+**Working agreement:**
+- Frontend: written by Claude, one PR per phase, merged by Claude. Rahim
+  reviews it when he chooses to (ask in the chat).
+- Backend (from 2026-12-16): written by Claude, one PR per step. Rahim must
+  understand the business reason and the logic of the code: Claude explains
+  each step in the chat, Rahim reviews the PR, and **the PR is merged only
+  after Rahim approves it**.
 
 ## Roadmap
 
@@ -28,14 +31,14 @@ After the frontend is finished, the backend starts.
 | 10    | Document viewer: open notes, PDFs at the right page, sites   | Done    |
 | 7     | Switch from the mock to the real .NET backend                | Waits for backend |
 
-## Backend plan (Rahim, by hand, in `backend/`)
+## Backend plan (`backend/`, one reviewed PR per step)
 
 Each step builds on the previous one. The contract in
 `docs/api-contract.md` says exactly what the API must return.
 
 | Step | Build                                                      | Feeds this UI feature            |
 |------|------------------------------------------------------------|----------------------------------|
-| 1    | Tokenizer: text -> lowercase words (Azerbaijani-aware)     | everything                       |
+| 1    | Tokenizer: text -> lowercase words (Azerbaijani-aware) — **in review** | everything                       |
 | 2    | Inverted index: word -> documents (+ positions)            | `/api/search`, `highlights`      |
 | 3    | Ranking: TF-IDF first, then BM25                           | `score`, sort order              |
 | 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page (a PDF library is fine: parsing is not the algorithm) | `/api/sources/upload` |
@@ -101,6 +104,17 @@ and cites them.
   PDF at the matching page (`#page=N`), or the note in Obsidian
   (`obsidian://open?vault=...&file=...`). Web results also get a direct ↗.
 - **Vitest** for unit tests (`npm test`).
+- **Backend layout**: `backend/SearchEngine.slnx`; `src/SearchEngine.Core`
+  holds the engine (plain C#, no web framework, testable on its own);
+  `src/SearchEngine.Api` (ASP.NET Core) comes in step 11; tests in
+  `tests/` with xUnit. .NET 10 (`global.json`), warnings are errors.
+- **Folding** (backend step 1): every word is stored and searched in a
+  plain form: lowercase, accents dropped, `ə`->`e`, `ı`->`i`
+  (`Şəhər` -> `seher`). A query typed without Azerbaijani letters finds
+  the text written with them. Token offsets still point at the original
+  text, so highlights show the original spelling.
+- **CI**: GitHub Actions runs backend tests and web tests/lint/build on
+  every PR (`.github/workflows/`).
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
   `serch`, `seher` return "Did you mean?"; a website URL containing `fail`
   ends in the `failed` state.
@@ -152,3 +166,12 @@ and cites them.
 - 44 unit tests.
 - **Frontend for personal sources done.** Next: backend (see plan above),
   then Phase 7.
+
+### 2026-12-16 · Backend step 1: tokenizer (PR open, waiting for review)
+- Solution skeleton: `backend/` with `SearchEngine.Core` and
+  `SearchEngine.Core.Tests` (xUnit), shared `Directory.Build.props`.
+- `Tokenizer.Tokenize(text)`: words = runs of letters/digits; each token
+  has `Term` (folded), `Position`, `Start`/`Length` in the original text.
+- `TextNormalizer.Fold(word)`: Unicode decomposition + drop accents +
+  `ə`/`ı` mapping + invariant lowercase.
+- 29 test cases. CI workflows for backend and web.
