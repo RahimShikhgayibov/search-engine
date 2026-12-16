@@ -4,17 +4,18 @@ Shared log for every working session (any chat or tool). Read this first,
 update it last.
 
 **Working agreement:** backend is written by Rahim by hand. Frontend is
-written by Claude, reviewed line by line by Rahim through pull requests.
-Every few sessions Rahim writes one small frontend piece himself.
+written by Claude, one pull request per phase, and merged by Claude.
+Rahim reviews the frontend when he chooses to (ask in the chat).
+After the frontend is finished, the backend starts.
 
 ## Roadmap
 
 | Phase | Goal                                                         | Status  |
 |-------|--------------------------------------------------------------|---------|
 | 0     | Setup: Vite + React + TS, folder structure, API contract     | Done    |
-| 1     | Search box and result list against the mock API              | In review |
-| 2     | Debounce, loading/error states, TanStack Query, race conditions | Next    |
-| 3     | Autocomplete with keyboard navigation and accessibility      | Planned |
+| 1     | Search box and result list against the mock API              | Done    |
+| 2     | Debounce, loading/error states, TanStack Query, race conditions | Done    |
+| 3     | Autocomplete with keyboard navigation and accessibility      | Next    |
 | 4     | Match highlighting and "Did you mean?"                       | Planned |
 | 5     | Query in the URL and pagination                              | Planned |
 | 6     | Debug panel showing each result's score breakdown            | Planned |
@@ -37,8 +38,15 @@ Every few sessions Rahim writes one small frontend piece himself.
   later if styling grows.
 - **Smart parent, dumb children**: `SearchPage` owns state and talks to the
   API; `SearchBar`, `ResultList` and `ResultItem` only receive props.
-- **Search on submit** (Enter or button) in Phase 1. Search-as-you-type needs
-  debounce and is part of Phase 2.
+- **Search as you type** with a 300 ms debounce (Phase 2). Enter skips the
+  wait.
+- **TanStack Query** for server data: per-query cache keys fix the race
+  condition, outdated requests are cancelled with `AbortSignal`, previous
+  results stay visible (dimmed) while the next ones load.
+- **One API module** (`api/searchApi.ts`): mock when `VITE_API_BASE_URL` is
+  empty, real backend when it is set. Switching is config, not code.
+- **Mock dev helper**: searching `!error` makes the mock fail, to see the
+  error state.
 
 ## Session log
 
@@ -56,3 +64,13 @@ Every few sessions Rahim writes one small frontend piece himself.
 - Known weakness, left on purpose for Phase 2: two overlapping searches can
   finish in the wrong order and show stale results (race condition).
 - Next: Phase 2, debounce + TanStack Query + fixing that race condition.
+
+### 2026-12-16 · Phase 2
+- Search as you type: `useDebouncedValue` (300 ms), Enter flushes it.
+- `useSearch` hook on TanStack Query; `QueryClient` in `main.tsx`
+  (30 s stale time, 1 retry).
+- Fixed the Phase 1 race condition: answers are stored per query key and
+  stale requests are aborted.
+- `searchApi.ts` switches between mock and real API via `.env`
+  (`web/.env.example`).
+- Error state with a "Try again" button; dimmed old results while loading.

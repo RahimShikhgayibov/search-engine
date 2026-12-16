@@ -5,15 +5,16 @@
  * substring match and a trivial score. The real algorithms (fuzzy matching,
  * ranking) belong to the backend and are written by hand there.
  * The frontend only depends on the response *shape*, not on how good it is.
+ *
+ * Dev helper: searching for exactly "!error" makes the mock fail, so the
+ * error state can be tried in the browser.
  */
 import type { HighlightRange, SearchRequest, SearchResponse, SearchResult } from '../types'
 import { mockDocuments } from './mockData'
-
-/** Fake network delay so loading states are visible during development. */
-const MOCK_DELAY_MS = 300
+import { mockDelay } from './mockDelay'
 
 /** Every [start, end) position where `needle` occurs in `text` (case-insensitive). */
-function findAll(text: string, needle: string): Array<{ start: number; end: number }> {
+export function findAll(text: string, needle: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = []
   const haystack = text.toLowerCase()
   let from = 0
@@ -26,11 +27,15 @@ function findAll(text: string, needle: string): Array<{ start: number; end: numb
   return ranges
 }
 
-export async function mockSearch(request: SearchRequest): Promise<SearchResponse> {
+export async function mockSearch(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
   const startedAt = performance.now()
-  await new Promise((resolve) => setTimeout(resolve, MOCK_DELAY_MS))
+  await mockDelay(300, signal)
 
   const needle = request.q.trim().toLowerCase()
+  if (needle === '!error') {
+    throw new Error('Mock failure requested with "!error"')
+  }
+
   const matches: SearchResult[] = []
 
   if (needle.length > 0) {
