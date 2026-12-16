@@ -4,7 +4,7 @@
  * This file mirrors docs/api-contract.md. If the contract changes,
  * update both places in the same commit.
  *
- *   GET /api/search?q=<query>&page=<page>&pageSize=<pageSize>
+ *   GET /api/search?q=<query>&page=<page>&pageSize=<pageSize>&explain=<bool>
  *   GET /api/suggest?q=<prefix>&limit=<limit>
  */
 
@@ -18,6 +18,16 @@ export interface HighlightRange {
   end: number
 }
 
+/** One named part of a score, for the debug panel. */
+export interface ScoreFactor {
+  /** Short name, e.g. "BM25: 'fuzzy' in title". */
+  label: string
+  /** How much this factor adds to the score. Factors add up to `score`. */
+  value: number
+  /** Optional numbers behind it, e.g. "tf=2, idf=1.39". */
+  detail?: string
+}
+
 /** One document returned by a search. */
 export interface SearchResult {
   id: string
@@ -26,6 +36,8 @@ export interface SearchResult {
   /** Relevance score from the ranking algorithm. Higher is better. */
   score: number
   highlights: HighlightRange[]
+  /** How the score was built. Only present when the request had explain=true. */
+  explanation?: ScoreFactor[]
 }
 
 /** Query parameters the frontend sends. */
@@ -34,6 +46,8 @@ export interface SearchRequest {
   /** 1-based page number. */
   page: number
   pageSize: number
+  /** Ask the backend to explain each score (debug panel). */
+  explain?: boolean
 }
 
 /** Body the backend returns. */

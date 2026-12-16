@@ -12,9 +12,13 @@ interface ResultListProps {
   query: string
   /** The user clicked the "Did you mean …?" suggestion. */
   onSearchInstead: (query: string) => void
+  showScoring: boolean
 }
 
-export function ResultList({ response, query, onSearchInstead }: ResultListProps) {
+export function ResultList({ response, query, onSearchInstead, showScoring }: ResultListProps) {
+  // Rank across all pages: result 1 of page 2 is #(pageSize + 1).
+  const firstRank = (response.page - 1) * response.pageSize + 1
+
   const didYouMean = response.didYouMean ? (
     <p className={styles.didYouMean}>
       Did you mean{' '}
@@ -45,8 +49,8 @@ export function ResultList({ response, query, onSearchInstead }: ResultListProps
         We use the document id, never the array index: if the order changes,
         an index key would make React reuse the wrong item.
       */}
-      {response.results.map((result) => (
-        <ResultItem key={result.id} result={result} />
+      {response.results.map((result, index) => (
+        <ResultItem key={result.id} result={result} rank={firstRank + index} showScoring={showScoring} />
       ))}
     </section>
   )

@@ -56,7 +56,13 @@ export const usesRealApi = Boolean(API_BASE_URL)
 
 export function search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
   if (!usesRealApi) return mockSearch(request, signal)
-  const query = toQueryString({ q: request.q, page: request.page, pageSize: request.pageSize })
+  const query = toQueryString({
+    q: request.q,
+    page: request.page,
+    pageSize: request.pageSize,
+    // Only sent when on, so normal requests stay short.
+    explain: request.explain ? true : undefined,
+  })
   return getJson<SearchResponse>(`/api/search?${query}`, signal)
 }
 
