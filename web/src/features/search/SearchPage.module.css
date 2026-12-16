@@ -15,9 +15,30 @@
 }
 
 .error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 16px;
   padding: 10px 14px;
-  color: #cf222e;
+  color: var(--danger);
   border: 1px solid currentColor;
   border-radius: 8px;
+}
+
+.retry {
+  padding: 4px 12px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* Old results while new ones load: still readable, clearly not current. */
+.stale {
+  opacity: 0.5;
+  transition: opacity 150ms;
 }

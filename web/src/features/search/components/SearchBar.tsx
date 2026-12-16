@@ -1,46 +1,42 @@
 /**
  * The search input and its button.
  *
- * This component does NOT search by itself. It only collects the text and
- * tells its parent "the user wants to search for X" through `onSearch`.
- * Keeping it "dumb" means it can be reused and tested on its own.
+ * Since Phase 2 the text lives in the parent (SearchPage), because the
+ * parent needs it for search-as-you-type. This component only shows the
+ * text and reports changes: a "controlled component".
  */
-import { useState, type FormEvent } from 'react'
+import type { FormEvent } from 'react'
 import styles from './SearchBar.module.css'
 
 interface SearchBarProps {
-  /** Called with the typed text when the user presses Enter or the button. */
-  onSearch: (query: string) => void
-  /** While true, the button is disabled so the user cannot spam searches. */
-  isSearching: boolean
+  value: string
+  onChange: (value: string) => void
+  /** Enter or the button: search now, without waiting for the debounce. */
+  onSubmit: () => void
+  /** True while a request is in flight; shows a small indicator. */
+  isFetching: boolean
 }
 
-export function SearchBar({ onSearch, isSearching }: SearchBarProps) {
-  // The text currently in the input. This is a "controlled input":
-  // React state is the single source of truth for what the input shows.
-  const [text, setText] = useState('')
-
+export function SearchBar({ value, onChange, onSubmit, isFetching }: SearchBarProps) {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     // A <form> reloads the page on submit by default. We don't want that.
     event.preventDefault()
-    onSearch(text)
+    onSubmit()
   }
 
   return (
-    // Using a <form> gives us "Enter to search" for free, plus correct
-    // behaviour for screen readers and mobile keyboards.
     <form className={styles.form} onSubmit={handleSubmit} role="search">
       <input
         className={styles.input}
         type="search"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
         placeholder="Search, e.g. fuzzy, ranking, trie"
         aria-label="Search query"
         autoFocus
       />
-      <button className={styles.button} type="submit" disabled={isSearching}>
-        {isSearching ? 'Searching…' : 'Search'}
+      <button className={styles.button} type="submit" aria-busy={isFetching}>
+        {isFetching ? 'Searching…' : 'Search'}
       </button>
     </form>
   )
