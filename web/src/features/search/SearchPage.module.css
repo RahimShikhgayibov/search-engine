@@ -1,0 +1,23 @@
+.page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 16px;
+}
+
+.heading {
+  margin: 0 0 20px;
+  font-size: 1.8rem;
+}
+
+.hint {
+  margin-top: 16px;
+  color: var(--muted);
+}
+
+.error {
+  margin-top: 16px;
+  padding: 10px 14px;
+  color: #cf222e;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
