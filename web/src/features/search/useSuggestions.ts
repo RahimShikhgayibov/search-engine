@@ -3,7 +3,7 @@
  * Same TanStack Query pattern as useSearch, with a shorter debounce upstream.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { suggest } from './api/searchApi'
+import { suggest } from '../../api/search'
 
 const SUGGEST_LIMIT = 5
 /** Below this length suggestions are too vague to be useful. */

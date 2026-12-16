@@ -5,14 +5,14 @@
  *
  * 1. Race conditions. In Phase 1, if "fu" took 900 ms and "fuzzy" took
  *    300 ms, "fu"'s late answer overwrote "fuzzy"'s. Here every answer is
- *    stored under its own key (['search', q, page]) and the screen only shows
- *    the answer for the *current* key, so a late answer can never win.
+ *    stored under its own key (['search', q, page, ...]) and the screen only
+ *    shows the answer for the *current* key, so a late answer can never win.
  *    Outdated requests are also cancelled through `signal`.
  * 2. Caching. Going back to a query you already searched is instant.
  * 3. Loading/error state, retries and refetching come for free.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { search } from './api/searchApi'
+import { search } from '../../api/search'
 
 /**
  * Results per page. 5 while the mock has only 12 documents, so pagination
@@ -20,11 +20,20 @@ import { search } from './api/searchApi'
  */
 export const PAGE_SIZE = 5
 
-export function useSearch(q: string, page: number, explain = false) {
+interface UseSearchOptions {
+  q: string
+  page: number
+  /** Only this source; empty string = all sources. */
+  source: string
+  explain: boolean
+}
+
+export function useSearch({ q, page, source, explain }: UseSearchOptions) {
   return useQuery({
-    // `explain` is part of the key: explained and plain answers differ.
-    queryKey: ['search', q, page, explain],
-    queryFn: ({ signal }) => search({ q, page, pageSize: PAGE_SIZE, explain }, signal),
+    // Everything that changes the answer is part of the key.
+    queryKey: ['search', q, page, source, explain],
+    queryFn: ({ signal }) =>
+      search({ q, page, pageSize: PAGE_SIZE, explain, source: source || undefined }, signal),
     // Don't call the API for an empty query.
     enabled: q.length > 0,
     // While the next query loads, keep showing the previous results

@@ -2,7 +2,7 @@
  * The list of results plus a one-line summary ("3 results in 300 ms").
  * Also handles "nothing found" and the "Did you mean …?" suggestion.
  */
-import type { SearchResponse } from '../types'
+import type { SearchResponse } from '../../../api/types'
 import { ResultItem } from './ResultItem'
 import styles from './ResultList.module.css'
 

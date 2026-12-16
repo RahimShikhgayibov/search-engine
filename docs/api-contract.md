@@ -1,19 +1,53 @@
 # API contract
 
 The single source of truth for how `web/` (frontend) and `backend/` talk.
-The TypeScript mirror lives in `web/src/features/search/types.ts`.
+The TypeScript mirror lives in `web/src/api/types.ts`.
 Change both in the same commit.
+
+| Method   | Path                            | Purpose                                  |
+|----------|---------------------------------|------------------------------------------|
+| `GET`    | `/api/search`                   | Search all (or one) sources              |
+| `GET`    | `/api/suggest`                  | Autocomplete                             |
+| `GET`    | `/api/sources`                  | List sources and their indexing status   |
+| `POST`   | `/api/sources/upload`           | Add files (PDF/TXT/MD) or an Obsidian vault |
+| `POST`   | `/api/sources/website`          | Add a website to crawl                   |
+| `POST`   | `/api/sources/{id}/reindex`     | Re-read files / re-crawl a site          |
+| `DELETE` | `/api/sources/{id}`             | Remove a source and its documents        |
+| `GET`    | `/api/documents/{id}`           | One document's full text (viewer)        |
+| `GET`    | `/api/documents/{id}/file`      | The original file (PDFs)                 |
+
+**Errors** from every endpoint use one shape: `{ "error": "human-readable reason" }`
+with a fitting status (`400` bad input, `404` unknown id, `413` file too
+large, `500` unexpected).
+
+**CORS:** in development the frontend runs on another port, so the backend
+must allow its origin (e.g. `http://localhost:5173`).
+
+---
+
+## Concepts
+
+- A **source** is where documents come from. Three kinds:
+  - `files`: uploaded PDF, TXT and Markdown files
+  - `obsidian`: an Obsidian vault (a folder of Markdown notes)
+  - `website`: pages crawled from one site
+- A **document** is one searchable unit: one file, one note or one web page.
+- Indexing runs **in the background**. A new source starts as `indexing`,
+  then becomes `ready` (searchable) or `failed`.
+
+---
 
 ## `GET /api/search`
 
 ### Query parameters
 
-| Name       | Type   | Required | Default | Notes                         |
-|------------|--------|----------|---------|-------------------------------|
-| `q`        | string | yes      |         | The raw text the user typed.  |
-| `page`     | int    | no       | `1`     | 1-based.                      |
-| `pageSize` | int    | no       | `10`    | Max `50`.                     |
-| `explain`  | bool   | no       | `false` | Add `explanation` to results. |
+| Name       | Type   | Required | Default | Notes                                  |
+|------------|--------|----------|---------|----------------------------------------|
+| `q`        | string | yes      |         | The raw text the user typed.           |
+| `page`     | int    | no       | `1`     | 1-based.                               |
+| `pageSize` | int    | no       | `10`    | Max `50`.                              |
+| `explain`  | bool   | no       | `false` | Add `explanation` to each result.      |
+| `source`   | string | no       |         | Only search this source id.            |
 
 ### Response `200 OK`
 
@@ -21,13 +55,13 @@ Change both in the same commit.
 {
   "results": [
     {
-      "id": "4",
+      "id": "5",
       "title": "TF-IDF ranking",
-      "snippet": "TF-IDF scores a term higher when it is frequent ...",
+      "snippet": "TF-IDF scores a term higher when it is frequent in a document…",
       "score": 3.0,
-      "highlights": [
-        { "field": "title", "start": 0, "end": 6 }
-      ]
+      "highlights": [{ "field": "title", "start": 0, "end": 6 }],
+      "source": { "id": "src-pdfs", "name": "Course PDFs", "kind": "files" },
+      "location": { "type": "pdf", "path": "IR-lecture-03.pdf", "page": 4 }
     }
   ],
   "total": 1,
@@ -38,66 +72,160 @@ Change both in the same commit.
 }
 ```
 
+- `id` is the **document** id (use it with `/api/documents/{id}`).
+- `snippet`: plain text around the best match, at most ~200 characters.
+  No Markdown syntax (`#`, `**`, `[[...]]`): the backend strips it.
 - `score`: higher is more relevant. The scale is up to the backend.
+  Results are already sorted; the frontend does not re-sort.
 - `highlights`: `[start, end)` character ranges inside `title` or `snippet`.
-  The frontend uses them to bold the matched parts. The backend decides
-  what counts as a match (exact, fuzzy, stemmed, ...).
-- Results are already sorted by relevance. The frontend does not re-sort.
-- Highlight ranges may be unsorted or overlap; the frontend merges them.
+  The backend decides what counts as a match (exact, fuzzy, stemmed, ...).
+  Ranges may be unsorted or overlap; the frontend merges them.
+- `source`: `{ id, name, kind }`, plus `vaultName` for Obsidian sources.
+- `location` says where the document lives, so the UI can open it:
+
+  | `type`     | Fields                 | Example                                     |
+  |------------|------------------------|---------------------------------------------|
+  | `pdf`      | `path`, `page`         | `IR-lecture-03.pdf`, page `4` (best match)  |
+  | `text`     | `path`                 | `notes.txt`                                 |
+  | `markdown` | `path`                 | `SQL/Joins.md` (path inside the vault)      |
+  | `web`      | `url`                  | `https://learn.microsoft.com/...`           |
+
 - `didYouMean`: a corrected query (`"fuzy"` -> `"fuzzy"`), or `null` /
-  absent when the query looks fine. The UI shows it as a clickable
-  "Did you mean …?" link. How it is computed (Levenshtein distance over the
-  index vocabulary, ...) is up to the backend.
-
-### Errors
-
-| Status | When                                   | Body                                 |
-|--------|----------------------------------------|--------------------------------------|
-| `400`  | `q` missing, or `pageSize` out of range | `{ "error": "human-readable reason" }` |
-| `500`  | Unexpected server error                 | `{ "error": "..." }`                 |
+  absent when the query looks fine.
 
 ### Score explanation (`explain=true`)
 
-With `explain=true`, every result also carries how its score was built.
-The frontend shows it in the debug panel ("Show scoring").
+Every result also carries how its score was built (the "Show scoring" panel):
 
 ```json
-{
-  "id": "6",
-  "title": "Fuzzy search with tries",
-  "score": 3.0,
-  "highlights": [],
-  "explanation": [
-    { "label": "BM25: 'fuzzy' in title",   "value": 2.1, "detail": "tf=1, idf=1.79, boost=1.2" },
-    { "label": "BM25: 'fuzzy' in snippet", "value": 0.9, "detail": "tf=1, idf=1.79" }
-  ]
-}
+"explanation": [
+  { "label": "BM25: 'fuzzy' in title",   "value": 2.1, "detail": "tf=1, idf=1.79, boost=1.2" },
+  { "label": "BM25: 'fuzzy' in content", "value": 0.9, "detail": "tf=1, idf=1.79" }
+]
 ```
 
-- `value`s add up to `score`.
+- `value`s add up to `score` (the UI warns when they don't).
 - `label` is short; `detail` (optional) holds the raw numbers.
-- Factors are free-form: when the ranking changes (TF-IDF -> BM25 ->
-  fuzzy penalties, ...), only the backend changes.
+
+---
 
 ## `GET /api/suggest`
 
-Autocomplete: completions for what the user has typed so far.
-
-### Query parameters
-
-| Name    | Type   | Required | Default | Notes                         |
-|---------|--------|----------|---------|-------------------------------|
-| `q`     | string | yes      |         | The prefix typed so far.      |
-| `limit` | int    | no       | `5`     | Max `10`.                     |
-
-### Response `200 OK`
+| Name    | Type   | Required | Default | Notes                    |
+|---------|--------|----------|---------|--------------------------|
+| `q`     | string | yes      |         | The prefix typed so far. |
+| `limit` | int    | no       | `5`     | Max `10`.                |
 
 ```json
 { "suggestions": ["fuzzy", "fuzzy logic for ranking"] }
 ```
 
-- Best suggestion first. The backend decides what "best" means
-  (frequency, popularity, a trie walk, ...).
-- An empty list is a valid answer.
-- Errors: same shape as `/api/search`.
+Best suggestion first; an empty list is a valid answer.
 
+---
+
+## `GET /api/sources`
+
+```json
+{
+  "sources": [
+    {
+      "id": "src-notes",
+      "name": "Study notes",
+      "kind": "obsidian",
+      "status": "ready",
+      "documentCount": 214,
+      "createdAt": "2026-12-16T10:00:00Z",
+      "vaultName": "Study"
+    },
+    {
+      "id": "src-dotnet",
+      "name": ".NET docs",
+      "kind": "website",
+      "status": "indexing",
+      "documentCount": 37,
+      "createdAt": "2026-12-16T11:20:00Z",
+      "url": "https://learn.microsoft.com/en-us/dotnet/csharp/",
+      "maxPages": 200
+    }
+  ]
+}
+```
+
+- `status`: `indexing` | `ready` | `failed`. When `failed`, `error` says why.
+- `documentCount` may grow while `indexing` (pages crawled so far).
+- The UI polls this endpoint every 2 s while any source is `indexing`.
+- Only `ready` sources are searched.
+
+## `POST /api/sources/upload`
+
+`multipart/form-data` with:
+
+| Field       | Notes                                                              |
+|-------------|--------------------------------------------------------------------|
+| `name`      | Display name.                                                      |
+| `kind`      | `files` or `obsidian`.                                             |
+| `vaultName` | Optional, `obsidian` only. Defaults to the folder name.            |
+| `files`     | One part per file. The part's filename keeps folders for vaults (`Study/SQL/Joins.md`). |
+
+- `files`: accept `.pdf`, `.txt`, `.md`; skip anything else.
+- `obsidian`: accept `.md` only; skip `.obsidian/` and `.trash/` folders.
+  Store each note's path **without** the vault folder (`SQL/Joins.md`).
+  Parse front matter and turn `[[links]]` into plain text for indexing.
+- Max 20 MB per file (`413` above that).
+- `400` when no supported file was sent.
+- Responds `202 Accepted` with the new `Source` (status `indexing`).
+
+## `POST /api/sources/website`
+
+```json
+{ "name": ".NET docs", "url": "https://learn.microsoft.com/en-us/dotnet/csharp/", "maxPages": 200 }
+```
+
+The crawler:
+- starts at `url` and follows links **on the same host** only;
+- stays under the start path when there is one (`/en-us/dotnet/csharp/...`);
+- respects `robots.txt` and waits between requests (be polite);
+- stops after `maxPages` pages (`1`..`500`);
+- indexes each page's title and main text, with its URL as `location.url`.
+
+`400` for a bad URL (`http`/`https` only) or `maxPages` out of range.
+Responds `202 Accepted` with the new `Source` (status `indexing`).
+
+## `POST /api/sources/{id}/reindex`
+
+Files and vaults: rebuild their index. Websites: crawl again (pages may have
+changed). Responds `202 Accepted` with the `Source` (status `indexing`).
+
+## `DELETE /api/sources/{id}`
+
+Removes the source, its documents and their index entries. `204 No Content`.
+
+---
+
+## `GET /api/documents/{id}?q=`
+
+The full text of one document, for the viewer.
+
+```json
+{
+  "id": "1",
+  "title": "Binary search explained",
+  "source": { "id": "src-notes", "name": "Study notes", "kind": "obsidian", "vaultName": "Study" },
+  "location": { "type": "markdown", "path": "Algorithms/Binary search.md" },
+  "content": "# Binary search\n\nBinary search finds an item...",
+  "highlights": [{ "start": 2, "end": 8 }],
+  "fileUrl": null
+}
+```
+
+- `content`: the document's text. Markdown is returned as written;
+  PDFs return their extracted text.
+- `highlights`: `[start, end)` matches of `q` inside `content` (empty
+  without `q`).
+- `fileUrl`: PDFs only, e.g. `/api/documents/5/file`; the UI opens it at
+  `#page=N`.
+
+## `GET /api/documents/{id}/file`
+
+Streams the original uploaded file (`Content-Type: application/pdf`, ...).
