@@ -45,6 +45,11 @@ export interface SearchResponse {
   pageSize: number
   /** How long the search took on the server, in milliseconds. */
   tookMs: number
+  /**
+   * A better spelling of the query, when the backend thinks there is one
+   * ("fuzy" -> "fuzzy"). null or absent when the query looks fine.
+   */
+  didYouMean?: string | null
 }
 
 /** Body of GET /api/suggest: completions for what the user is typing. */

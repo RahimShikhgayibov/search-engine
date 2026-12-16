@@ -32,7 +32,8 @@ Change both in the same commit.
   "total": 1,
   "page": 1,
   "pageSize": 10,
-  "tookMs": 4
+  "tookMs": 4,
+  "didYouMean": null
 }
 ```
 
@@ -41,6 +42,11 @@ Change both in the same commit.
   The frontend uses them to bold the matched parts. The backend decides
   what counts as a match (exact, fuzzy, stemmed, ...).
 - Results are already sorted by relevance. The frontend does not re-sort.
+- Highlight ranges may be unsorted or overlap; the frontend merges them.
+- `didYouMean`: a corrected query (`"fuzy"` -> `"fuzzy"`), or `null` /
+  absent when the query looks fine. The UI shows it as a clickable
+  "Did you mean …?" link. How it is computed (Levenshtein distance over the
+  index vocabulary, ...) is up to the backend.
 
 ### Errors
 
@@ -73,5 +79,4 @@ Autocomplete: completions for what the user has typed so far.
 
 ## Planned (not yet implemented)
 
-- `didYouMean` field on the search response (Phase 4)
 - Score breakdown for the debug panel (Phase 6)

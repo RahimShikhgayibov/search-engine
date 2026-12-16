@@ -10,6 +10,7 @@
   --accent: #0969da;
   --danger: #cf222e;
   --surface: #f6f8fa;
+  --mark: #fff1a8;
 
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
@@ -29,6 +30,7 @@
     --accent: #4493f8;
     --danger: #f85149;
     --surface: #161b22;
+    --mark: #5a4a00;
   }
 }
 

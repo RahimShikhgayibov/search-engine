@@ -6,12 +6,29 @@
  * ranking) belong to the backend and are written by hand there.
  * The frontend only depends on the response *shape*, not on how good it is.
  *
- * Dev helper: searching for exactly "!error" makes the mock fail, so the
- * error state can be tried in the browser.
+ * Dev helpers:
+ *   - searching for exactly "!error" makes the mock fail, so the error
+ *     state can be tried in the browser;
+ *   - a few hard-coded typos return a "Did you mean?" suggestion.
  */
 import type { HighlightRange, SearchRequest, SearchResponse, SearchResult } from '../types'
 import { mockDocuments } from './mockData'
 import { mockDelay } from './mockDelay'
+
+/**
+ * Hard-coded "Did you mean?" answers. The real backend computes these
+ * (e.g. with Levenshtein distance); a lookup table keeps the mock dumb.
+ */
+const MOCK_TYPOS: Record<string, string> = {
+  fuzy: 'fuzzy',
+  fuzzi: 'fuzzy',
+  serch: 'search',
+  saerch: 'search',
+  rankng: 'ranking',
+  indx: 'index',
+  levenstein: 'levenshtein',
+  autocomplet: 'autocomplete',
+}
 
 /** Every [start, end) position where `needle` occurs in `text` (case-insensitive). */
 export function findAll(text: string, needle: string): Array<{ start: number; end: number }> {
@@ -66,5 +83,6 @@ export async function mockSearch(request: SearchRequest, signal?: AbortSignal): 
     page: request.page,
     pageSize: request.pageSize,
     tookMs: Math.round(performance.now() - startedAt),
+    didYouMean: MOCK_TYPOS[needle] ?? null,
   }
 }

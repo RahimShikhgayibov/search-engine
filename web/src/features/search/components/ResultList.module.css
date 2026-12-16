@@ -3,3 +3,20 @@
   font-size: 0.9rem;
   color: var(--muted);
 }
+
+.didYouMean {
+  margin: 16px 0 0;
+}
+
+/* A button that looks like a link: it runs an action, it does not navigate. */
+.link {
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  font-style: italic;
+  color: var(--accent);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
