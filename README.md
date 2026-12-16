@@ -3,12 +3,12 @@
 A personal search engine built from scratch: search your own PDFs, text
 files, Obsidian notes and chosen websites in one place.
 No Elasticsearch, no search library: indexing, ranking, fuzzy matching and
-crawling are written by hand.
+crawling are written from scratch in C++20.
 
 | Part       | Folder      | Stack                                   | Status                         |
 |------------|-------------|-----------------------------------------|--------------------------------|
 | Frontend   | `web/`      | React, TypeScript, Vite, TanStack Query, React Router | Done (runs on a mock API) |
-| Backend    | `backend/`  | .NET                                    | Next                           |
+| Backend    | `backend/`  | C++20, CMake, GoogleTest                | In progress (step 1: tokenizer) |
 
 The two halves talk only through the contract in
 [`docs/api-contract.md`](docs/api-contract.md). Until the backend exists,
@@ -49,6 +49,18 @@ Scripts: `npm run dev`, `npm run build`, `npm test`, `npm run lint`,
 
 To use the real backend instead of the mock, copy `web/.env.example` to
 `web/.env.local` and set `VITE_API_BASE_URL` (e.g. `http://localhost:5000`).
+
+## Build and test the backend
+
+Linux (or WSL on Windows):
+
+```bash
+sudo apt install g++ cmake pkg-config libutf8proc-dev libgtest-dev
+cd backend
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSEARCH_SANITIZE=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
 
 ## Project log
 

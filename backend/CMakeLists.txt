@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(search_engine
+    DESCRIPTION "Personal search engine: indexing, ranking and fuzzy search from scratch"
+    LANGUAGES CXX)
+
+# ── Language ────────────────────────────────────────────────────────────────
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)  # standard C++, no GNU extensions
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # for editors and clang-tidy
+
+option(SEARCH_BUILD_TESTS "Build the unit tests" ON)
+option(SEARCH_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+
+# Strict warnings, treated as errors: small mistakes (narrowing conversions,
+# shadowed names, unused values) stop the build instead of hiding.
+set(SEARCH_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror)
+
+# Sanitizers add run-time checks: reading freed memory, buffer overflows,
+# signed overflow... A test that hits one of these fails instead of passing
+# by luck. CI always runs the tests this way.
+if(SEARCH_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# ── Dependencies ────────────────────────────────────────────────────────────
+# utf8proc: small, well-known C library for Unicode (decoding, categories,
+# normalization). Installed from the system package manager.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc)
+
+# ── Core library: the search engine itself ──────────────────────────────────
+add_library(search_core
+    src/text/normalizer.cpp
+    src/text/tokenizer.cpp
+)
+target_include_directories(search_core PUBLIC include PRIVATE src)
+target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC)
+target_compile_options(search_core PRIVATE ${SEARCH_WARNINGS})
+
+# ── Tests ───────────────────────────────────────────────────────────────────
+if(SEARCH_BUILD_TESTS)
+    enable_testing()
+    find_package(GTest REQUIRED)
+
+    add_executable(search_core_tests
+        tests/text/normalizer_test.cpp
+        tests/text/tokenizer_test.cpp
+    )
+    target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main)
+    target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
+
+    include(GoogleTest)
+    gtest_discover_tests(search_core_tests)
+endif()

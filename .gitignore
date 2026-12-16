@@ -7,3 +7,6 @@ dist/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# C++ build output
+backend/build/
