@@ -9,7 +9,9 @@ namespace search::text {
 /// Returns `bytes` as valid UTF-8: every byte sequence that is not valid
 /// UTF-8 is replaced with "�" (U+FFFD). Files from disk or the web can be
 /// broken; JSON (the API's format) must not be. Windows line endings
-/// ("\r\n") also become "\n", and a leading byte-order mark is dropped.
+/// ("\r\n") also become "\n", a leading byte-order mark is dropped, and
+/// other invisible control characters (like the form feed PDF readers put
+/// between pages) become spaces, so they never show up as "" boxes.
 [[nodiscard]] std::string sanitize_utf8(std::string_view bytes);
 
 /// How many UTF-16 code units a valid UTF-8 string takes: the "length" a

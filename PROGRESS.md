@@ -30,7 +30,7 @@ from scratch.
 | 8     | Sources in the contract; source labels and filter on results | Done    |
 | 9     | Sources page: upload files / vault, add websites, status     | Done    |
 | 10    | Document viewer: open notes, PDFs at the right page, sites   | Done    |
-| 7     | Switch from the mock to the real .NET backend                | Waits for backend |
+| 7     | Switch from the mock to the real C++ backend, end-to-end test | Done    |
 
 ## Backend plan (Rahim, by hand, in `backend/`)
 
@@ -51,9 +51,20 @@ Each step builds on the previous one. The contract in
 | 10   | Score explanation per result (part of step 5) — **done**   | "Show scoring" panel             |
 | 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) — **done** | Phase 7: switch off the mock     |
 
-Later, optional: **RAG** ("ask a question" over your sources). The search
-engine is the retrieval half; an LLM writes the answer from the top results
-and cites them.
+**All steps are done** (step 10 was folded into step 5).
+
+## What could come next
+
+- **RAG** ("ask a question" over your sources): the search engine is the
+  retrieval half; an LLM writes the answer from the top results and cites
+  them.
+- **Stemming** for Azerbaijani and English (`şəhərdir` -> `şəhər`).
+- **Phrase search** (`"binary search"`): positions are already stored.
+- **Damerau-Levenshtein** so a swap of two letters is one typo.
+- **Posting-list compression** (delta + varint) and an on-disk index
+  (`mmap`) for very large collections.
+- **Title boost** in BM25 (a match in the title worth more).
+- **Docker image** for one-command deployment.
 
 ## Decisions
 
@@ -198,6 +209,13 @@ and cites them.
   `--data` (./data), `--web`, `--cors` (*), or env `SEARCH_*`.
 - **The crawler is plugged in** (`CrawlFunction`), so engine tests use a
   fake one and need no network.
+- **One program** (Phase 7): `search-server --web web/dist` serves the API
+  and the app; the app is built with `VITE_API_BASE_URL=/` (same address).
+  During `npm run dev`, Vite forwards `/api` to the server instead.
+  `scripts/run-local.sh` builds both and starts it.
+- **Control characters** (e.g. the form feed Poppler puts between PDF
+  pages) are turned into spaces when text comes in, so they never show
+  as "" boxes in snippets.
 - **CI**: GitHub Actions runs backend tests (ASan/UBSan build,
   ThreadSanitizer build, release build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
@@ -321,3 +339,16 @@ and cites them.
 - API tests start a real server on a free port and call it like the
   frontend (multipart uploads, PDFs, CORS, errors, app routes).
 - 10 new tests (146 total).
+
+### 2026-12-17 · Phase 7: the real backend, end to end
+- Frontend: `VITE_API_BASE_URL=/` means "same server"; Vite dev proxy;
+  PDF links point at the API; 10 results per page with the real backend;
+  scores shown with two decimals.
+- Tested in a browser against the real server: files (drag & drop,
+  Azerbaijani file names), an Obsidian vault, a local website crawl
+  (robots.txt respected), a failing website, folding, typo correction,
+  autocomplete, scoring, source filter, PDF opened at its page, Obsidian
+  link, re-crawl, delete, and a server restart (everything persisted).
+- Two bugs found this way and fixed: form-feed boxes in PDF snippets and
+  long unrounded scores.
+- `scripts/run-local.sh`: build everything and run the product.

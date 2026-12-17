@@ -22,6 +22,10 @@ std::string sanitize_utf8(std::string_view bytes) {
             if (offset + 1 >= bytes.size() || bytes[offset + 1] != '\n') {
                 out += '\n';
             }
+        } else if (code_point < 0x20 && code_point != '\n' && code_point != '\t') {
+            out += ' ';  // form feed, vertical tab, NUL, ...: invisible, often shown as a box
+        } else if (code_point == 0x7F) {
+            out += ' ';  // DEL
         } else {
             out.append(bytes.substr(offset, byte_count));
         }

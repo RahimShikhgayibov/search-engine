@@ -102,6 +102,7 @@ TEST(Pdf, ReadsTheTextOfEveryPage) {
     EXPECT_NE(doc.plain.find("Hello page one"), std::string::npos);
     EXPECT_NE(doc.plain.find("BM25 ranking on page two"), std::string::npos);
     EXPECT_EQ(doc.content, doc.plain);
+    EXPECT_EQ(doc.plain.find('\f'), std::string::npos);  // no page-break characters left
 }
 
 TEST(Pdf, KnowsOnWhichPageATextIs) {

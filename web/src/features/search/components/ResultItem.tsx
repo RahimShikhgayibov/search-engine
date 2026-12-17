@@ -11,6 +11,7 @@
  */
 import { Link } from 'react-router'
 import type { SearchResult } from '../../../api/types'
+import { formatScore } from '../../../shared/format'
 import { documentPath } from '../../../shared/openLinks'
 import { DOCUMENT_TYPE_BADGE, describeLocation } from '../../../shared/sourceLabels'
 import { HighlightedText } from './HighlightedText'
@@ -60,7 +61,7 @@ export function ResultItem({ result, query, rank, showScoring }: ResultItemProps
         <HighlightedText text={result.snippet} ranges={snippetRanges} />
       </p>
       <span className={styles.score}>
-        {showScoring && <>#{rank} · </>}score {result.score}
+        {showScoring && <>#{rank} · </>}score {formatScore(result.score)}
       </span>
       {showScoring && result.explanation && result.explanation.length > 0 && (
         <ScoreBreakdown score={result.score} factors={result.explanation} />
