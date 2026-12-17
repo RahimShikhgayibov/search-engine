@@ -5,6 +5,7 @@
 #include <format>
 #include <limits>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <sstream>
@@ -21,6 +22,8 @@
 #include "search/ingest/document.hpp"
 #include "search/text/tokenizer.hpp"
 #include "search/text/unicode.hpp"
+#include "search/watch/folder_scan.hpp"
+#include "search/watch/folder_watcher.hpp"
 #include "worker.hpp"
 
 namespace fs = std::filesystem;
@@ -176,6 +179,25 @@ bool looks_scanned(const ingest::ExtractedDocument& doc, std::size_t body_words)
     return body_words < 3 * pages;
 }
 
+/// The warning of a source: PDFs with (almost) no text, and files that could
+/// not be read. Empty when there is nothing to say.
+std::string describe_problems(const std::vector<std::string>& scanned, const std::vector<std::string>& unreadable,
+                              const std::string& first_error) {
+    std::string warning;
+    if (!scanned.empty()) {
+        const bool one = scanned.size() == 1;
+        warning = std::format("{} PDF{} {} (almost) no text to search (scanned pages? Text recognition is "
+                              "not supported yet): {}.",
+                              scanned.size(), one ? "" : "s", one ? "has" : "have", list_names(scanned));
+    }
+    if (!unreadable.empty()) {
+        if (!warning.empty()) warning += ' ';
+        warning += std::format("{} could not be read: {} ({}).", count_files(unreadable.size()),
+                               list_names(unreadable), first_error);
+    }
+    return warning;
+}
+
 /// Number of words in a text, counted the way the index counts them.
 std::size_t word_count(std::string_view text) { return text::tokenize(text).size(); }
 
@@ -186,7 +208,8 @@ struct StoredDocument {
     ingest::ExtractedDocument data;
     std::string path;       ///< files and notes
     std::string url;        ///< web pages
-    std::string original;   ///< original file's name in files/ ("" for web pages)
+    std::string original;   ///< original file's name in files/ ("" for web pages and live folders)
+    watch::FileStamp stamp; ///< live folders: the file's time and size when it was read
     index::DocId doc = 0;   ///< internal id in the index; rebuilt on every start
     std::size_t body_words = 0;  ///< only while indexing: words outside the title
 };
@@ -244,12 +267,40 @@ struct Engine::State {
         return vocabulary;
     }
 
+    /// What the engine knows about each live folder (guarded by `mutex`).
+    struct LiveFolder {
+        watch::Snapshot known;                          ///< the folder at the last look
+        std::map<std::string, std::string> ids;         ///< file path -> document id (kept across edits)
+        std::map<std::string, std::string> unreadable;  ///< file path -> why it could not be read
+        bool queued = false;                            ///< a sync job is already waiting
+    };
+    std::unordered_map<std::string, LiveFolder> live;  // by source id
+
     /// Background jobs (run on the worker thread, defined below).
     void index_files(const std::string& source_id, std::uint64_t generation, const std::vector<PendingFile>& files);
     void crawl_site(const std::string& source_id, std::uint64_t generation, std::stop_token stop);
+    void sync_folder(const std::string& source_id, std::uint64_t generation, bool full);
 
-    /// Declared LAST so it is destroyed FIRST: its jobs use everything above.
+    /// Called by the watcher (its own thread) when a folder may have changed.
+    void queue_sync(const std::string& source_id) {
+        std::unique_lock lock(mutex);
+        const Source* source = find_source(source_id);
+        if (!source || source->folder.empty()) return;
+        LiveFolder& folder = live[source_id];
+        if (folder.queued) return;  // one waiting sync is enough: it will see every change
+        folder.queued = true;
+        worker.push([this, source_id, generation = generations[source_id]](std::stop_token) {
+            sync_folder(source_id, generation, false);
+        });
+    }
+
+    /// Runs the jobs above, one at a time. Destroyed before everything
+    /// declared above it, which its jobs use.
     Worker worker;
+
+    /// Declared after the worker, so destroyed BEFORE it: the watcher's
+    /// callback queues jobs on the worker. (Jobs never use the watcher.)
+    std::unique_ptr<watch::FolderWatcher> watcher;
 
     // Every method below expects the caller to hold the right lock.
 
@@ -271,6 +322,54 @@ struct Engine::State {
         document_by_doc[doc.doc] = doc.id;
         std::string id = doc.id;
         documents[id] = std::move(doc);
+    }
+
+    /// Takes one document out of the index and the maps.
+    void remove_document(const std::string& document_id) {
+        auto it = documents.find(document_id);
+        if (it == documents.end()) return;
+        ++index_version;
+        index.remove_document(it->second.doc);
+        document_by_doc.erase(it->second.doc);
+        documents.erase(it);
+    }
+
+    /// Words a document has outside its title (the index counted them).
+    std::size_t body_words(const StoredDocument& doc) const {
+        return index.document_length(doc.doc) - index.title_length(doc.doc);
+    }
+
+    /// Count, status and warning of a live folder, from its documents.
+    void update_folder_status(Source& source) {
+        const LiveFolder& folder = live[source.id];
+        std::vector<std::string> scanned;
+        for (const auto& [path, id] : folder.ids) {
+            const StoredDocument& doc = documents.at(id);
+            if (looks_scanned(doc.data, body_words(doc))) scanned.push_back(path);
+        }
+        std::vector<std::string> unreadable;
+        for (const auto& [path, reason] : folder.unreadable) unreadable.push_back(path);
+        const std::string first_error = folder.unreadable.empty() ? "" : folder.unreadable.begin()->second;
+        const std::string warning = describe_problems(scanned, unreadable, first_error);
+
+        source.document_count = folder.ids.size();
+        if (folder.ids.empty()) {
+            source.status = SourceStatus::failed;
+            source.error = source.kind == SourceKind::obsidian
+                               ? "No Markdown notes in this folder yet. It is watched: notes you add will show up."
+                               : "No PDF, TXT or Markdown files in this folder yet. It is watched: files you add "
+                                 "will show up.";
+            if (!warning.empty()) source.error += ' ' + warning;
+            source.warning.clear();
+        } else if (scanned.size() == folder.ids.size()) {
+            source.status = SourceStatus::failed;
+            source.error = "No text found to search. " + warning;
+            source.warning.clear();
+        } else {
+            source.status = SourceStatus::ready;
+            source.error.clear();
+            source.warning = warning;
+        }
     }
 
     /// Takes every document of a source out of the index and the maps.
@@ -312,6 +411,7 @@ struct Engine::State {
                 {"documentCount", s.document_count}, {"createdAt", s.created_at}, {"error", s.error},
                 {"warning", s.warning},
                 {"url", s.url}, {"maxPages", s.max_pages}, {"vaultName", s.vault_name},
+                {"folder", s.folder}, {"syncedAt", s.synced_at},
             });
         }
         write_atomic(options.data_dir / "state.json", j.dump(2));
@@ -324,7 +424,7 @@ struct Engine::State {
                 {"id", doc->id}, {"title", doc->data.title}, {"content", doc->data.content},
                 {"plain", doc->data.plain}, {"type", ingest::to_string(doc->data.type)},
                 {"pageStarts", doc->data.page_starts}, {"path", doc->path}, {"url", doc->url},
-                {"original", doc->original},
+                {"original", doc->original}, {"modified", doc->stamp.modified}, {"size", doc->stamp.size},
             });
         }
         write_atomic(sources_dir / (source_id + ".json"), json{{"documents", list}}.dump());
@@ -352,6 +452,8 @@ struct Engine::State {
             s.url = js.value("url", "");
             s.max_pages = js.value("maxPages", 0);
             s.vault_name = js.value("vaultName", "");
+            s.folder = js.value("folder", "");
+            s.synced_at = js.value("syncedAt", "");
 
             const fs::path docs_file = sources_dir / (s.id + ".json");
             if (fs::exists(docs_file)) {
@@ -373,11 +475,22 @@ struct Engine::State {
                     doc.path = jd.value("path", "");
                     doc.url = jd.value("url", "");
                     doc.original = jd.value("original", "");
+                    doc.stamp.modified = jd.value("modified", std::int64_t{0});
+                    doc.stamp.size = jd.value("size", std::uint64_t{0});
+                    if (!s.folder.empty()) {
+                        // What the folder looked like when we last read it: the
+                        // first sync after the start compares against this and
+                        // finds what changed while the server was off.
+                        LiveFolder& folder = live[s.id];
+                        folder.known[doc.path] = doc.stamp;
+                        folder.ids[doc.path] = doc.id;
+                    }
                     add_document(std::move(doc));
                 }
             }
-            if (s.status == SourceStatus::indexing) {
+            if (s.status == SourceStatus::indexing && s.folder.empty()) {
                 // The server stopped in the middle of indexing this source.
+                // (A live folder simply gets read again: see the constructor.)
                 s.status = SourceStatus::failed;
                 s.error = "Indexing was interrupted when the server stopped. Use Re-index.";
                 changed = true;
@@ -436,18 +549,7 @@ void Engine::State::index_files(const std::string& source_id, std::uint64_t gene
     source->document_count = ready.size();
 
     // Say clearly what went wrong instead of a silent "Ready".
-    std::string warning;
-    if (!scanned.empty()) {
-        const bool one = scanned.size() == 1;
-        warning = std::format("{} PDF{} {} (almost) no text to search (scanned pages? Text recognition is "
-                              "not supported yet): {}.",
-                              scanned.size(), one ? "" : "s", one ? "has" : "have", list_names(scanned));
-    }
-    if (!unreadable.empty()) {
-        if (!warning.empty()) warning += ' ';
-        warning += std::format("{} could not be read: {} ({}).", count_files(unreadable.size()),
-                               list_names(unreadable), first_error);
-    }
+    const std::string warning = describe_problems(scanned, unreadable, first_error);
 
     if (searchable == 0) {
         source->status = SourceStatus::failed;
@@ -518,6 +620,144 @@ void Engine::State::crawl_site(const std::string& source_id, std::uint64_t gener
     state.save_state();
 }
 
+/// Background job: bring a live folder's documents up to date.
+///
+///   1. look at the folder: file times and sizes only     outside the lock
+///   2. compare with the last look: added / modified / removed
+///   3. read only the added and modified files             outside the lock
+///   4. swap them into the index                           inside the lock
+///
+/// Editing one note in a vault of 2000 reads one file, not 2000.
+/// `full` (first read, Re-index): read every file again.
+void Engine::State::sync_folder(const std::string& source_id, std::uint64_t generation, bool full) {
+    State& state = *this;
+    fs::path root;
+    watch::FileFilter filter = watch::FileFilter::notes;
+    watch::Snapshot known;
+    {
+        std::unique_lock lock(state.mutex);
+        if (auto it = state.live.find(source_id); it != state.live.end()) {
+            it->second.queued = false;  // a change noticed from now on queues the next sync
+        }
+        Source* source = state.find_source(source_id);
+        if (!source || state.generations[source_id] != generation) return;
+        root = source->folder;
+        filter = source->kind == SourceKind::obsidian ? watch::FileFilter::notes : watch::FileFilter::documents;
+        if (!full) known = state.live[source_id].known;
+    }
+
+    // 1. Look.
+    watch::Snapshot now;
+    try {
+        now = watch::scan_folder(root, filter);
+    } catch (const std::exception&) {
+        // Gone (renamed, deleted, a disk unplugged). Keep its documents: they
+        // are back in search as soon as the folder is (still being watched).
+        std::unique_lock lock(state.mutex);
+        Source* source = state.find_source(source_id);
+        if (!source || state.generations[source_id] != generation) return;
+        const std::string error = "Folder not found: " + root.string() +
+                                  ". It is checked every few seconds and comes back when the folder does.";
+        if (source->status != SourceStatus::failed || source->error != error) {
+            source->status = SourceStatus::failed;
+            source->error = error;
+            source->warning.clear();
+            state.save_state();
+        }
+        return;
+    }
+
+    // 2. Compare. Nothing changed and all is well: done (the common case
+    //    when polling every few seconds), without taking the write lock.
+    const watch::Changes changes = watch::diff(known, now);
+    if (changes.empty() && !full) {
+        std::shared_lock lock(state.mutex);
+        const Source* source = state.find_source(source_id);
+        if (!source || source->status == SourceStatus::ready) return;
+        // Otherwise (e.g. the folder was missing and is back) the status is
+        // worked out again below.
+    }
+
+    // 3. Read what is new or changed.
+    struct Read {
+        std::string path;
+        std::optional<StoredDocument> doc;  // empty = could not be read
+        std::string error;
+    };
+    std::vector<Read> reads;
+    for (const auto* list : {&changes.added, &changes.modified}) {
+        for (const std::string& path : *list) {
+            Read read{.path = path, .doc = std::nullopt, .error = {}};
+            try {
+                if (now.at(path).size > kMaxFileBytes) throw std::runtime_error("too large, max 100 MB");
+                StoredDocument doc;
+                doc.source_id = source_id;
+                doc.data = ingest::extract(path, read_file(root / path));
+                doc.path = path;
+                doc.stamp = now.at(path);
+                read.doc = std::move(doc);
+            } catch (const std::exception& e) {
+                read.error = e.what();
+            }
+            reads.push_back(std::move(read));
+        }
+    }
+
+    // 4. Swap into the index.
+    std::unique_lock lock(state.mutex);
+    Source* source = state.find_source(source_id);
+    if (!source || state.generations[source_id] != generation) return;
+    LiveFolder& folder = state.live[source_id];
+
+    auto forget = [&](const std::string& path) {
+        if (auto it = folder.ids.find(path); it != folder.ids.end()) {
+            state.remove_document(it->second);
+            folder.ids.erase(it);
+        }
+        folder.unreadable.erase(path);
+    };
+    for (const std::string& path : changes.removed) forget(path);
+    for (Read& read : reads) {
+        if (!read.doc) {
+            forget(read.path);
+            folder.unreadable[read.path] = read.error;
+            continue;
+        }
+        // An edited file keeps its document id, so open links keep working.
+        const auto known_id = folder.ids.find(read.path);
+        const std::string id = known_id != folder.ids.end() ? known_id->second : state.new_document_id();
+        state.remove_document(id);
+        read.doc->id = id;
+        folder.ids[read.path] = id;
+        folder.unreadable.erase(read.path);
+        state.add_document(std::move(*read.doc));
+    }
+    // After a full read "removed" is empty (we compared with nothing): drop
+    // what we have but the folder no longer has.
+    for (auto it = folder.ids.begin(); it != folder.ids.end();) {
+        if (now.contains(it->first)) {
+            ++it;
+        } else {
+            state.remove_document(it->second);
+            it = folder.ids.erase(it);
+        }
+    }
+    std::erase_if(folder.unreadable, [&](const auto& entry) { return !now.contains(entry.first); });
+    folder.known = std::move(now);
+
+    const Source before = *source;
+    state.update_folder_status(*source);
+    const bool changed = full || !changes.empty();
+    if (changed) {
+        source->synced_at = now_iso();
+        state.save_documents(source_id);
+    }
+    if (changed || source->status != before.status || source->error != before.error ||
+        source->warning != before.warning) {
+        state.save_state();
+    }
+}
+
 // ── Construction ────────────────────────────────────────────────────────────
 
 Engine::Engine(EngineOptions options) : state_(std::make_unique<State>()) {
@@ -527,6 +767,20 @@ Engine::Engine(EngineOptions options) : state_(std::make_unique<State>()) {
     fs::create_directories(state_->files_dir);
     fs::create_directories(state_->sources_dir);
     state_->load();
+
+    // Live folders: watch them again, and look at each once now, to pick up
+    // what changed while the server was off.
+    State& state = *state_;
+    state_->watcher = std::make_unique<watch::FolderWatcher>(
+        state_->options.folders.watcher, [&state](const std::string& source_id) { state.queue_sync(source_id); });
+    std::unique_lock lock(state_->mutex);
+    for (Source& source : state_->sources) {
+        if (source.folder.empty()) continue;
+        source.watching = watch::to_string(state_->watcher->watch(source.id, source.folder));
+        const bool full = source.status == SourceStatus::indexing;  // its first read was interrupted
+        state_->worker.push([&state, id = source.id, generation = state_->generations[source.id], full](
+                                std::stop_token) { state.sync_folder(id, generation, full); });
+    }
 }
 
 Engine::~Engine() = default;  // State's destructor stops the worker first
@@ -609,6 +863,83 @@ Source Engine::add_upload(const std::string& name, SourceKind kind, const std::s
     return source;
 }
 
+namespace {
+
+/// Is `path` `root` itself or inside it? (Compares whole folder names:
+/// /home/rahim is not inside /home/ra.)
+bool inside(const fs::path& root, const fs::path& path) {
+    const auto [root_end, path_end] = std::mismatch(root.begin(), root.end(), path.begin(), path.end());
+    return root_end == root.end();
+}
+
+}  // namespace
+
+Source Engine::add_folder(const std::string& name, SourceKind kind, const std::string& path) {
+    const FolderOptions& options = state_->options.folders;
+    if (kind == SourceKind::website) {
+        throw EngineError(400, "Use the website form to add a website.");
+    }
+    if (!options.enabled) {
+        throw EngineError(403,
+                          "Live folders are turned off on this server: it can be reached from other computers, and "
+                          "it must not read just any folder of its machine. Start it with --allow-folder PATH to "
+                          "allow a folder, or upload the files instead.");
+    }
+    const std::string typed = watch::normalize_folder_input(path);
+    if (typed.empty()) throw EngineError(400, "Enter the folder's path.");
+    if (!fs::path(typed).is_absolute()) {
+        throw EngineError(400, "Use the folder's full path, e.g. /home/you/Notes or C:\\Users\\you\\Notes.");
+    }
+    std::error_code error;
+    const fs::path folder = fs::canonical(typed, error);  // resolves "..", symlinks
+    if (error || !fs::is_directory(folder, error)) {
+        throw EngineError(400, "Folder not found on the server's computer: " + typed);
+    }
+    if (!options.allowed_roots.empty() && std::ranges::none_of(options.allowed_roots, [&](const fs::path& root) {
+            std::error_code ignored;
+            return inside(fs::weakly_canonical(root, ignored), folder);
+        })) {
+        throw EngineError(403, "This server may only read folders inside: " + [&] {
+            std::string list;
+            for (const fs::path& root : options.allowed_roots) list += (list.empty() ? "" : ", ") + root.string();
+            return list;
+        }());
+    }
+
+    Source source;
+    std::uint64_t generation = 0;
+    {
+        std::unique_lock lock(state_->mutex);
+        for (const Source& existing : state_->sources) {
+            if (existing.folder == folder.string()) {
+                throw EngineError(409, "This folder is already a source: " + existing.name + ".");
+            }
+        }
+        const std::string folder_name = folder.filename().string();
+        source.id = "s" + std::to_string(state_->next_source++);
+        source.name = trim(name);
+        if (source.name.empty()) source.name = folder_name.empty() ? folder.string() : folder_name;
+        source.kind = kind;
+        source.status = SourceStatus::indexing;
+        source.created_at = now_iso();
+        source.folder = folder.string();
+        if (kind == SourceKind::obsidian) source.vault_name = folder_name.empty() ? source.name : folder_name;
+        source.watching = watch::to_string(state_->watcher->watch(source.id, folder));
+        state_->live[source.id] = State::LiveFolder{};
+        state_->sources.insert(state_->sources.begin(), source);
+        generation = state_->generations[source.id];
+        state_->save_state();
+    }
+
+    State& state = *state_;
+    state_->worker.push([&state, id = source.id, generation](std::stop_token) {
+        state.sync_folder(id, generation, true);
+    });
+    return source;
+}
+
+const FolderOptions& Engine::folder_options() const { return state_->options.folders; }
+
 Source Engine::add_website(const std::string& name, const std::string& url, int max_pages) {
     if (!state_->options.crawl) {
         throw EngineError(501, "Website crawling is not available on this server.");
@@ -662,7 +993,14 @@ Source Engine::reindex(const std::string& source_id) {
     state_->save_state();
 
     State& state = *state_;
-    if (source->kind == SourceKind::website) {
+    if (!source->folder.empty()) {
+        // Watch it afresh too: a folder that was missing (and so polled) may
+        // be watchable with inotify again.
+        source->watching = watch::to_string(state_->watcher->watch(source_id, source->folder));
+        state_->worker.push([&state, id = source_id, generation](std::stop_token) {
+            state.sync_folder(id, generation, true);
+        });
+    } else if (source->kind == SourceKind::website) {
         state_->worker.push([&state, id = source_id, generation](std::stop_token stop) {
             state.crawl_site(id, generation, stop);
         });
@@ -690,6 +1028,8 @@ void Engine::remove(const std::string& source_id) {
             if (!doc->original.empty()) originals.push_back(state_->files_dir / doc->original);
         }
         state_->remove_documents_of(source_id);
+        state_->watcher->unwatch(source_id);  // nothing to stop for uploads and websites
+        state_->live.erase(source_id);
         std::erase_if(state_->sources, [&](const Source& s) { return s.id == source_id; });
         ++state_->generations[source_id];  // a running job for it will discard its result
         state_->save_state();
@@ -940,7 +1280,7 @@ DocumentView Engine::document(const std::string& id, std::string_view q) const {
     view.location = location_of(doc, snippet_for(doc.data.plain, query).match_offset);
     view.content = doc.data.content;
     view.highlights = find_highlights(doc.data.content, terms);
-    view.has_file = doc.data.type == ingest::DocumentType::pdf && !doc.original.empty();
+    view.has_file = doc.data.type == ingest::DocumentType::pdf && (!doc.original.empty() || !source->folder.empty());
     return view;
 }
 
@@ -970,15 +1310,23 @@ std::vector<std::string> Engine::suggest(std::string_view prefix, std::size_t li
 StoredFile Engine::document_file(const std::string& id) const {
     std::shared_lock lock(state_->mutex);
     const auto it = state_->documents.find(id);
-    if (it == state_->documents.end() || it->second.original.empty()) {
+    if (it == state_->documents.end()) throw EngineError(404, "File not found");
+    const StoredDocument& doc = it->second;
+    const Source* source = state_->find_source(doc.source_id);
+    // Live folders: the file in its folder. Uploads: our copy in files/.
+    fs::path file;
+    if (source && !source->folder.empty()) {
+        file = fs::path(source->folder) / doc.path;
+    } else if (!doc.original.empty()) {
+        file = state_->files_dir / doc.original;
+    } else {
         throw EngineError(404, "File not found");
     }
-    const StoredDocument& doc = it->second;
     const char* type = doc.data.type == ingest::DocumentType::pdf        ? "application/pdf"
                        : doc.data.type == ingest::DocumentType::markdown ? "text/markdown; charset=utf-8"
                                                                          : "text/plain; charset=utf-8";
     const auto slash = doc.path.find_last_of('/');
-    return StoredFile{.path = (state_->files_dir / doc.original).string(),
+    return StoredFile{.path = file.string(),
                       .content_type = type,
                       .filename = slash == std::string::npos ? doc.path : doc.path.substr(slash + 1)};
 }

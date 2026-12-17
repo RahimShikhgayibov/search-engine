@@ -238,6 +238,22 @@ struct FolderWatcher::Impl {
         const std::set<std::string> ids = owner->second;  // copy: the maps may change below
         for (const std::string& id : ids) mark(id);
 
+        if (event.mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)) {
+            // The watched ROOT folder itself was deleted or moved away (a
+            // disk unplugged, a vault renamed). Its watches are useless now,
+            // and inotify can't watch a folder that doesn't exist: poll, so
+            // we notice when it comes back.
+            const fs::path dir = folder_of_watch.at(event.wd);
+            for (const std::string& id : ids) {
+                auto it = folders.find(id);
+                if (it == folders.end() || it->second.root != dir) continue;
+                remove_watches(id);
+                it->second.method = Method::poll;
+                it->second.next_check = now + options.poll_interval;
+            }
+            if (!owners.contains(event.wd)) return;  // removed just above
+        }
+
         if (event.mask & IN_IGNORED) {
             // The folder was deleted or moved away: its watch is gone.
             for (const std::string& id : ids) {

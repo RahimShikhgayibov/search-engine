@@ -419,3 +419,23 @@ when CI is green.
 - The watcher only says WHEN to look; the diff says WHAT changed, so a
   lost notification is caught by the next look.
 
+### 2026-12-17 · Stage 2, part B: live folders in the engine and the API
+- `Engine::add_folder(name, kind, path)`: read in place, watched. The
+  engine keeps per folder: the last snapshot, path -> document id (an
+  edited file keeps its id) and the files that could not be read.
+- Sync job: look (stat only) -> diff -> read only added/modified files
+  outside the lock -> swap in under the lock. Nothing changed (the usual
+  poll): no write lock, nothing saved.
+- Restart: stamps are saved with each document, so the first sync after a
+  start finds what changed while the server was off.
+- Folder gone -> `failed` ("Folder not found"), documents kept; the watcher
+  polls a vanished root, so the source is back when the folder is. Empty
+  folder -> `failed` until a file appears.
+- Safety: live folders only while the server listens on 127.0.0.1, or for
+  folders named with `--allow-folder`; canonical paths, so `..` can't step
+  out. Same folder twice -> 409.
+- API: `POST /api/sources/folder`, `GET /api/config`; server flags
+  `--watch-mode`, `--poll-interval`, `--allow-folder`.
+- Destruction order: the watcher is declared after the worker, so it stops
+  first (its callback queues jobs); jobs never touch the watcher.
+

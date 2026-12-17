@@ -524,7 +524,7 @@ TEST_F(EngineTest, RejectsBadWebsites) {
 
 TEST(EngineWithoutCrawler, WebsitesAreNotAvailable) {
     TempDir dir;
-    Engine engine(EngineOptions{.data_dir = dir.path(), .crawl = {}, .bm25 = {}});
+    Engine engine(EngineOptions{.data_dir = dir.path(), .crawl = {}, .bm25 = {}, .folders = {}});
 
     try {
         (void)engine.add_website("", "https://example.org/", 5);

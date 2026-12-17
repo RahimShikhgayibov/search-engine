@@ -84,7 +84,9 @@ public:
     /// Starts watching `root` (and its subfolders) under `id`, replacing an
     /// earlier watch with the same id. Returns the method used: inotify can
     /// fall back to poll (folder on a Windows/network disk, folder missing
-    /// right now, or the system's inotify limit reached).
+    /// right now, or the system's inotify limit reached). If the root folder
+    /// is later deleted or moved away, it is polled from then on, so its
+    /// return is noticed.
     Method watch(const std::string& id, const std::filesystem::path& root);
 
     /// Stops watching `id` (nothing happens if it was not watched).

@@ -111,6 +111,17 @@ void configure(httplib::Server& server, engine::Engine& engine, const ServerOpti
 
     server.Get("/api/health", [](const Request&, Response& res) { send_json(res, {{"status", "ok"}}); });
 
+    // What this server can do, so the frontend shows only what works.
+    server.Get("/api/config", [&engine](const Request&, Response& res) {
+        const engine::FolderOptions& folders = engine.folder_options();
+        send_json(res, {{"localFolders",
+                         {
+                             {"enabled", folders.enabled},
+                             {"watchMode", watch::to_string(folders.watcher.mode)},
+                             {"pollIntervalMs", folders.watcher.poll_interval.count()},
+                         }}});
+    });
+
     server.Get("/api/search", [&engine](const Request& req, Response& res) {
         const auto q = param(req, "q");
         if (!q) throw engine::EngineError(400, "q is required.");
@@ -151,6 +162,20 @@ void configure(httplib::Server& server, engine::Engine& engine, const ServerOpti
         }
         const engine::Source source =
             engine.add_upload(form_field(req, "name"), *kind, form_field(req, "vaultName"), std::move(files));
+        send_json(res, to_json(source), 202);
+    });
+
+    server.Post("/api/sources/folder", [&engine](const Request& req, Response& res) {
+        const json body = json::parse(req.body);
+        if (!body.is_object() || !body.contains("path") || !body["path"].is_string()) {
+            throw engine::EngineError(400, "path is required.");
+        }
+        const auto kind = engine::parse_source_kind(body.value("kind", "obsidian"));
+        if (!kind || *kind == engine::SourceKind::website) {
+            throw engine::EngineError(400, "kind must be \"files\" or \"obsidian\".");
+        }
+        const engine::Source source =
+            engine.add_folder(body.value("name", ""), *kind, body["path"].get<std::string>());
         send_json(res, to_json(source), 202);
     });
 

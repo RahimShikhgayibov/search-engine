@@ -17,4 +17,5 @@ echo "==> Building the web app for the real API"
 (cd "$root/web" && npm ci && VITE_API_BASE_URL=/ npm run build)
 
 echo "==> Starting: http://127.0.0.1:$port"
-exec "$root/backend/build/release/search-server" --port "$port" --data "$data" --web "$root/web/dist"
+# Extra arguments go to the server, e.g. --poll-interval 1 or --watch-mode poll.
+exec "$root/backend/build/release/search-server" --port "$port" --data "$data" --web "$root/web/dist" "$@"
