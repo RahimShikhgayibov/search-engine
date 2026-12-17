@@ -49,6 +49,15 @@ export interface Source {
   maxPages?: number
   /** obsidian only: the vault's name, used for obsidian:// links. */
   vaultName?: string
+  /**
+   * Live folders only: read in place from this folder on the server's
+   * computer and kept up to date while it changes.
+   */
+  folder?: string
+  /** Live folders: "inotify" = changes seen at once; "poll" = looked at every few seconds. */
+  watching?: 'inotify' | 'poll'
+  /** Live folders: last time a change was picked up (ISO 8601). */
+  syncedAt?: string
 }
 
 /** The few source fields repeated on every search result. */
@@ -70,6 +79,26 @@ export interface AddWebsiteRequest {
   url: string
   /** 1..500 */
   maxPages: number
+}
+
+/** Body of POST /api/sources/folder: a live folder on the server's computer. */
+export interface AddFolderRequest {
+  kind: 'files' | 'obsidian'
+  /** Full path; a Windows path (C:\Users\...) is read as its WSL path. */
+  path: string
+  /** Optional; defaults to the folder's name. */
+  name: string
+}
+
+/** GET /api/config: what this server offers. */
+export interface ConfigResponse {
+  localFolders: {
+    /** Off when the server can be reached from other computers. */
+    enabled: boolean
+    watchMode: 'auto' | 'inotify' | 'poll'
+    /** How often polled folders are looked at. */
+    pollIntervalMs: number
+  }
 }
 
 /** Fields of POST /api/sources/upload (sent as multipart/form-data). */

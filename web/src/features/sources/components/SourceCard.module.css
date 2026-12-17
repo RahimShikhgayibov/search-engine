@@ -159,3 +159,19 @@
   gap: 8px;
   font-size: 0.875rem;
 }
+
+/* Live folders: a small "Live" tag and the folder's path. */
+.live {
+  padding: 0 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ok);
+  border: 1px solid var(--ok);
+  border-radius: 999px;
+}
+
+.folder {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+

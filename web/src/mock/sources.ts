@@ -9,11 +9,21 @@
  *   .pdf         only the file name is searchable (text extraction = backend)
  *   websites     can't be crawled from a browser (CORS), so a few placeholder
  *                pages are created; crawling is backend work
+ *   live folders a browser can't read a folder by its path, so a placeholder
+ *                note is created; reading and watching is backend work
  *
  * Dev helper: a website URL containing "fail" ends in the "failed" state.
  */
 import { ApiError } from '../api/client'
-import type { AddWebsiteRequest, DocumentType, Source, SourcesResponse, UploadSourceRequest } from '../api/types'
+import type {
+  AddFolderRequest,
+  AddWebsiteRequest,
+  DocumentType,
+  Source,
+  SourcesResponse,
+  UploadSourceRequest,
+} from '../api/types'
+import { isWindowsDrive, normalizeFolderInput } from '../features/sources/liveFolder'
 import { mockDelay } from './delay'
 import { findSource, newId, store, type MockDocument } from './store'
 
@@ -184,6 +194,46 @@ export async function addWebsite(input: AddWebsiteRequest): Promise<Source> {
   }
   store.sources.unshift(source)
   crawl(source)
+  return copy(source)
+}
+
+export async function addFolder(input: AddFolderRequest): Promise<Source> {
+  await mockDelay(200)
+  const folder = normalizeFolderInput(input.path)
+  if (!folder.startsWith('/')) {
+    throw new ApiError(400, 'Use the folder\'s full path, e.g. /home/you/Notes or C:\\Users\\you\\Notes.')
+  }
+  const existing = store.sources.find((s) => s.folder === folder)
+  if (existing) throw new ApiError(409, `This folder is already a source: ${existing.name}.`)
+
+  const folderName = folder.split('/').pop() || folder
+  const source: Source = {
+    id: newId('src'),
+    name: input.name.trim() || folderName,
+    kind: input.kind,
+    status: 'indexing',
+    documentCount: 0,
+    createdAt: new Date().toISOString(),
+    vaultName: input.kind === 'obsidian' ? folderName : undefined,
+    folder,
+    watching: isWindowsDrive(folder) ? 'poll' : 'inotify',
+  }
+  store.sources.unshift(source)
+  void mockDelay(INDEXING_MS).then(() => {
+    if (!findSource(source.id)) return
+    store.documents.push({
+      id: newId('doc'),
+      sourceId: source.id,
+      title: 'Welcome',
+      content:
+        `Placeholder note for the live folder ${folder}. A browser cannot read a folder by its path, ` +
+        'so the mock only creates this note. The backend reads every note in place and keeps them in sync.',
+      location: { type: 'markdown', path: 'Welcome.md' },
+    })
+    source.documentCount = 1
+    source.status = 'ready'
+    source.syncedAt = new Date().toISOString()
+  })
   return copy(source)
 }
 

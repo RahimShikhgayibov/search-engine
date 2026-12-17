@@ -64,3 +64,27 @@
   font-size: 0.875rem;
   color: var(--muted);
 }
+
+/* Live folder / Upload a copy: two plain radio buttons with a short hint. */
+.hows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: none;
+}
+
+.how {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.howHint {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+

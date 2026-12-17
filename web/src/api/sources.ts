@@ -1,10 +1,10 @@
 /**
- * Managing sources: list, add (upload files / a vault, or a website),
- * re-index and delete.
+ * Managing sources: list, add (upload files / a vault, a live folder, or a
+ * website), re-index and delete.
  */
 import * as mock from '../mock/sources'
 import { request, getJson, sendJson, usesRealApi } from './client'
-import type { AddWebsiteRequest, Source, SourcesResponse, UploadSourceRequest } from './types'
+import type { AddFolderRequest, AddWebsiteRequest, Source, SourcesResponse, UploadSourceRequest } from './types'
 
 export function listSources(signal?: AbortSignal): Promise<SourcesResponse> {
   if (!usesRealApi) return mock.listSources(signal)
@@ -24,6 +24,12 @@ export function uploadSource(input: UploadSourceRequest): Promise<Source> {
     form.append('files', file, file.webkitRelativePath || file.name)
   }
   return request<Source>('/api/sources/upload', { method: 'POST', body: form })
+}
+
+/** A live folder: read in place on the server's computer and kept in sync. */
+export function addFolder(input: AddFolderRequest): Promise<Source> {
+  if (!usesRealApi) return mock.addFolder(input)
+  return sendJson<Source>('POST', '/api/sources/folder', input)
 }
 
 export function addWebsite(input: AddWebsiteRequest): Promise<Source> {
