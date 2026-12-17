@@ -55,11 +55,18 @@ To use the real backend instead of the mock, copy `web/.env.example` to
 Linux (or WSL on Windows):
 
 ```bash
-sudo apt install g++ cmake pkg-config libutf8proc-dev libgtest-dev
+sudo apt install g++ cmake pkg-config libutf8proc-dev libgtest-dev \
+  libpoppler-cpp-dev nlohmann-json3-dev libcpp-httplib-dev libcurl4-openssl-dev libgumbo-dev
 cd backend
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSEARCH_SANITIZE=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+```
+
+Run the server (API on http://127.0.0.1:5000, data kept in `./data`):
+
+```bash
+./build/search-server --port 5000 --data ./data
 ```
 
 ## Project log

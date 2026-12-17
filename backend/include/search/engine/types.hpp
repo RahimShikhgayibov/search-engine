@@ -93,6 +93,7 @@ struct DocumentView {
 struct StoredFile {
     std::string path;          ///< absolute path on disk
     std::string content_type;  ///< e.g. "application/pdf"
+    std::string filename;      ///< the name it was uploaded with, e.g. "lecture.pdf"
 };
 
 // ── Search ──────────────────────────────────────────────────────────────────
