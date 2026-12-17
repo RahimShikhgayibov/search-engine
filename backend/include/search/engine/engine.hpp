@@ -11,6 +11,7 @@
 
 #include "search/engine/types.hpp"
 #include "search/ranking/bm25.hpp"
+#include "search/watch/folder_watcher.hpp"
 
 namespace search::engine {
 
@@ -34,12 +35,26 @@ struct CrawlRequest {
 using CrawlFunction = std::function<void(const CrawlRequest&, std::stop_token stop,
                                          const std::function<bool(CrawledPage)>& on_page)>;
 
+/// Live folders: sources read straight from a folder on the server's
+/// computer and kept up to date (add_folder).
+struct FolderOptions {
+    /// Off = add_folder answers 403. The server turns this off when it can
+    /// be reached from other computers: anyone who can call the API could
+    /// otherwise make it read any folder of the machine.
+    bool enabled = true;
+    /// If not empty, only folders inside one of these may be added.
+    std::vector<std::filesystem::path> allowed_roots;
+    /// inotify / polling, intervals (see folder_watcher.hpp).
+    watch::WatcherOptions watcher;
+};
+
 struct EngineOptions {
     /// Where sources, documents and original files are kept between runs.
     std::filesystem::path data_dir;
     /// Leave empty to disable websites (adding one then fails with 501).
     CrawlFunction crawl;
     ranking::Bm25Params bm25;
+    FolderOptions folders;
 };
 
 /// The whole search engine behind the API: sources, documents, the index,
@@ -75,6 +90,19 @@ public:
     /// Adds a website to crawl in the background. Throws EngineError 400 for
     /// a bad URL or page limit, 501 when no crawler is plugged in.
     Source add_website(const std::string& name, const std::string& url, int max_pages);
+
+    /// Adds a live folder: `path` is a folder on this computer, read in place
+    /// (nothing is copied) and watched, so added, edited, renamed and deleted
+    /// files show up in search within seconds. kind = obsidian (Markdown
+    /// notes) or files (PDF, TXT, MD). A Windows path ("C:\\Users\\...") is
+    /// turned into its WSL form ("/mnt/c/Users/...").
+    /// Returns at once with status "indexing". Throws EngineError 400 (no
+    /// such folder, not a full path), 403 (live folders off, or outside the
+    /// allowed folders), 409 (this folder is already a source).
+    Source add_folder(const std::string& name, SourceKind kind, const std::string& path);
+
+    /// The live-folder settings this engine runs with (for /api/config).
+    [[nodiscard]] const FolderOptions& folder_options() const;
 
     /// Reads the files / crawls the site again. Throws EngineError 404.
     Source reindex(const std::string& source_id);

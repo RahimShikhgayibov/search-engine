@@ -171,6 +171,10 @@ Best suggestion first; an empty list is a valid answer.
   PDFs with (almost) no text (fewer than 3 words per page: likely scanned;
   text recognition is not supported). If every file has no text, the source
   is `failed` instead.
+- Live folders (see `POST /api/sources/folder`) also have `folder` (the
+  path on the server's computer), `watching` (`inotify`: changes are seen
+  at once; `poll`: the folder is looked at every few seconds) and
+  `syncedAt` (last time a change was picked up).
 - `documentCount` may grow while `indexing` (pages crawled so far).
 - The UI polls this endpoint every 2 s while any source is `indexing`.
 - Only `ready` sources are searched.
@@ -194,6 +198,44 @@ Best suggestion first; an empty list is a valid answer.
 - `400` when no supported file was sent.
 - Responds `202 Accepted` with the new `Source` (status `indexing`).
 
+## `POST /api/sources/folder`
+
+A **live folder**: read in place from a folder on the server's computer
+(nothing is copied) and kept up to date. Notes added, edited, renamed or
+deleted show up in search within seconds. The upload above stays for when
+the server runs elsewhere (for example in the cloud).
+
+```json
+{ "kind": "obsidian", "path": "/mnt/c/Users/Rahim/Obsidian/Study", "name": "" }
+```
+
+- `kind`: `obsidian` (Markdown notes; `.obsidian/`, `.trash/` and other
+  hidden folders skipped) or `files` (`.pdf`, `.txt`, `.md`).
+- `path`: a full path. A Windows path (`C:\Users\...`, with or without the
+  quotes Explorer's "Copy as path" adds) is read as its WSL path
+  (`/mnt/c/Users/...`).
+- `name`: optional, defaults to the folder's name (also the vault name).
+- How changes are noticed (server option `--watch-mode`, default `auto`):
+  inotify (instant) on Linux disks, polling every `--poll-interval` seconds
+  (default 3) under `/mnt/` (WSL2's Windows drives) and on network disks,
+  where inotify sees nothing. inotify folders are also checked every 60 s.
+- If the folder disappears the source turns `failed` ("Folder not found")
+  and comes back by itself when the folder does. An empty folder is
+  `failed` until a file appears.
+- `400`: no such folder, or not a full path. `403`: live folders are off
+  (the server listens on a non-local address; see `--allow-folder`) or the
+  folder is outside the allowed ones. `409`: this folder is already a
+  source.
+- Responds `202 Accepted` with the new `Source` (status `indexing`).
+
+## `GET /api/config`
+
+What this server offers, so the UI can show only what works:
+
+```json
+{ "localFolders": { "enabled": true, "watchMode": "auto", "pollIntervalMs": 3000 } }
+```
+
 ## `POST /api/sources/website`
 
 ```json
@@ -212,12 +254,14 @@ Responds `202 Accepted` with the new `Source` (status `indexing`).
 
 ## `POST /api/sources/{id}/reindex`
 
-Files and vaults: rebuild their index. Websites: crawl again (pages may have
+Files and vaults: rebuild their index. Live folders: read every file again
+(and watch the folder afresh). Websites: crawl again (pages may have
 changed). Responds `202 Accepted` with the `Source` (status `indexing`).
 
 ## `DELETE /api/sources/{id}`
 
-Removes the source, its documents and their index entries. `204 No Content`.
+Removes the source, its documents and their index entries (a live folder
+stops being watched; its files are never touched). `204 No Content`.
 
 ---
 

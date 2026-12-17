@@ -49,6 +49,12 @@ struct Source {
     std::string url;         ///< website only
     int max_pages = 0;       ///< website only
     std::string vault_name;  ///< obsidian only
+
+    // Live folders only (add_folder): read straight from a folder on the
+    // server's computer and kept up to date while it changes.
+    std::string folder;     ///< the folder (absolute path); empty = not a live folder
+    std::string watching;   ///< how changes are noticed: "inotify" (instantly) or "poll"
+    std::string synced_at;  ///< last time a change was picked up (ISO 8601, UTC)
 };
 
 /// The fields of a source repeated on every result.

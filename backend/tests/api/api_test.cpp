@@ -187,6 +187,51 @@ TEST_F(ApiTest, SourcesListReindexAndDelete) {
     EXPECT_EQ(get_json("/api/search?q=alpha")["total"], 0);
 }
 
+TEST_F(ApiTest, LiveFolders) {
+    // What the frontend asks first: may it offer live folders?
+    const json config = get_json("/api/config")["localFolders"];
+    EXPECT_EQ(config["enabled"], true);
+    EXPECT_EQ(config["watchMode"], "auto");
+    EXPECT_EQ(config["pollIntervalMs"], 3000);
+
+    const fs::path vault = dir_ / "Study";
+    fs::create_directories(vault / "SQL");
+    std::ofstream(vault / "SQL" / "Lateral.md") << "A LATERAL join runs per row.";
+    const json body = {{"kind", "obsidian"}, {"path", vault.string()}, {"name", ""}};
+    const auto res = client_->Post("/api/sources/folder", body.dump(), "application/json");
+    ASSERT_TRUE(res);
+    EXPECT_EQ(res->status, 202) << res->body;
+    const json source = json::parse(res->body);
+    EXPECT_EQ(source["kind"], "obsidian");
+    EXPECT_EQ(source["vaultName"], "Study");
+    EXPECT_EQ(source["folder"], fs::canonical(vault).string());
+    EXPECT_TRUE(source["watching"] == "inotify" || source["watching"] == "poll") << source;
+    engine_->wait_idle();
+
+    const json listed = get_json("/api/sources")["sources"][0];
+    EXPECT_EQ(listed["status"], "ready");
+    EXPECT_TRUE(listed.contains("syncedAt"));
+    EXPECT_EQ(get_json("/api/search?q=lateral")["results"][0]["location"]["path"], "SQL/Lateral.md");
+
+    // Errors come back with their status and a readable message.
+    const auto again = client_->Post("/api/sources/folder", body.dump(), "application/json");
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->status, 409);
+    const auto missing = client_->Post("/api/sources/folder", R"({"kind":"obsidian"})", "application/json");
+    ASSERT_TRUE(missing);
+    EXPECT_EQ(missing->status, 400);
+    EXPECT_EQ(json::parse(missing->body)["error"], "path is required.");
+    const auto website = client_->Post("/api/sources/folder", R"({"kind":"website","path":"/tmp"})", "application/json");
+    ASSERT_TRUE(website);
+    EXPECT_EQ(website->status, 400);
+}
+
+TEST_F(ApiTest, UploadedSourcesHaveNoFolderFields) {
+    const json source = upload("files", {file("notes.txt", "alpha")});
+    EXPECT_FALSE(source.contains("folder"));
+    EXPECT_FALSE(source.contains("watching"));
+}
+
 TEST_F(ApiTest, Websites) {
     const auto res = client_->Post("/api/sources/website",
                                    R"({"name":"","url":"https://site.example.org/","maxPages":5})", "application/json");

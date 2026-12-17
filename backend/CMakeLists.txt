@@ -104,6 +104,7 @@ if(SEARCH_BUILD_TESTS)
         tests/engine/highlighting_test.cpp
         tests/engine/query_test.cpp
         tests/engine/engine_test.cpp
+        tests/engine/live_folder_test.cpp
         tests/fuzzy/fuzzy_test.cpp
         tests/crawl/crawl_units_test.cpp
         tests/crawl/crawler_test.cpp

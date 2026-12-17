@@ -18,6 +18,11 @@ json to_json(const engine::Source& source) {
         j["maxPages"] = source.max_pages;
     }
     if (source.kind == engine::SourceKind::obsidian) j["vaultName"] = source.vault_name;
+    if (!source.folder.empty()) {
+        j["folder"] = source.folder;
+        j["watching"] = source.watching;
+        if (!source.synced_at.empty()) j["syncedAt"] = source.synced_at;
+    }
     return j;
 }
 

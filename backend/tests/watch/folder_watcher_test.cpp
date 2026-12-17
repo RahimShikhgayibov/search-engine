@@ -180,6 +180,24 @@ TEST(FolderWatcher, InotifyFoldersGetASafetyLookNowAndThen) {
     EXPECT_TRUE(eventually([&] { return calls.count("s1") >= 2; }, 3s));
 }
 
+TEST(FolderWatcher, ARemovedRootIsPolledSoItsReturnIsNoticed) {
+    TempFolder parent;
+    const fs::path vault = parent.path() / "Vault";
+    fs::create_directory(vault);
+    Calls calls;
+    WatcherOptions o = inotify_only();
+    o.poll_interval = 50ms;
+    FolderWatcher watcher(o, calls.callback());
+    ASSERT_EQ(watcher.watch("s1", vault), Method::inotify);
+
+    fs::rename(vault, parent.path() / "Elsewhere");  // the vault goes away
+    ASSERT_TRUE(eventually([&] { return calls.count("s1") >= 1; }, 3s));
+
+    // From now on it is polled: calls keep coming without any notification.
+    const int before = calls.count("s1");
+    EXPECT_TRUE(eventually([&] { return calls.count("s1") >= before + 3; }, 3s));
+}
+
 // ── watch / unwatch ─────────────────────────────────────────────────────────
 
 TEST(FolderWatcher, UnwatchStopsTheCalls) {
