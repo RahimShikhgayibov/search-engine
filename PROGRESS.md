@@ -65,7 +65,7 @@ when CI is green.
 | 1     | Phrase search: `"binary search"` checks word positions          | Done    |
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Done    |
-| 2     | Obsidian live sync: watch a local folder with `inotify`         | In progress |
+| 2     | Obsidian live sync: watch a local folder with `inotify`         | Done    |
 | 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
 
 ## What could come next
@@ -438,4 +438,16 @@ when CI is green.
   `--watch-mode`, `--poll-interval`, `--allow-folder`.
 - Destruction order: the watcher is declared after the worker, so it stops
   first (its callback queues jobs); jobs never touch the watcher.
+
+### 2026-12-17 · Stage 2, part C: live folders in the UI
+- Files and Obsidian vault get a "Live folder / Upload a copy" choice, shown
+  only when `GET /api/config` says live folders are on (vault defaults to
+  live, files to upload).
+- The folder form shows which Linux path a Windows path becomes and whether
+  that folder is watched instantly or checked every N s.
+- Cards of live folders: "Live" tag, the path, how changes are noticed,
+  last sync time; "Read again" instead of "Re-index".
+- The sources list refreshes every 5 s while a live folder exists, and
+  `syncedAt` is part of its fingerprint, so open search results refresh by
+  themselves after an edit (seen in the browser: ~4 s, no reload).
 

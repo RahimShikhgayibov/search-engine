@@ -3,6 +3,7 @@
  *
  *   Study notes                                   ● Ready
  *   Obsidian vault · vault "Study" · 214 notes · added 16 Dec 2026
+ *   Live: /mnt/c/Users/.../Study · checked every 3 s · synced 14:05   (live folders)
  *   (an error in red, or a warning in amber, when there is one)
  *   [Search this source]  [Re-index]  [Delete]
  */
@@ -10,11 +11,14 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Source } from '../../../api/types'
 import { SOURCE_KIND_LABEL } from '../../../shared/sourceLabels'
+import { watchingLabel } from '../liveFolder'
 import { sourceNotice, statusLabel } from '../sourceNotice'
+import { useConfig } from '../useConfig'
 import { useDeleteSource, useReindexSource } from '../useSourceMutations'
 import styles from './SourceCard.module.css'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 
 /** "1 note", "214 notes", "37 pages", "3 files". */
 function countLabel(source: Source): string {
@@ -32,6 +36,8 @@ export function SourceCard({ source }: { source: Source }) {
   const actionError = reindex.error ?? remove.error
   const notice = sourceNotice(source)
   const statusClass = source.status === 'ready' && source.warning ? styles.warning : styles[source.status]
+  const config = useConfig()
+  const pollIntervalMs = config.data?.localFolders.pollIntervalMs ?? 3000
 
   return (
     <article className={styles.card} aria-busy={source.status === 'indexing'}>
@@ -55,6 +61,16 @@ export function SourceCard({ source }: { source: Source }) {
         <span>{countLabel(source)}</span>
         <span>added {dateFormat.format(new Date(source.createdAt))}</span>
       </p>
+      {source.folder && (
+        <p className={styles.meta}>
+          <span className={styles.live}>Live</span>
+          <code className={styles.folder} title={source.folder}>
+            {source.folder}
+          </code>
+          <span>{watchingLabel(source, pollIntervalMs)}</span>
+          {source.syncedAt && <span>synced {timeFormat.format(new Date(source.syncedAt))}</span>}
+        </p>
+      )}
 
       {notice?.tone === 'error' && <p className={styles.failure}>{notice.text}</p>}
       {notice?.tone === 'warning' && (
@@ -81,7 +97,7 @@ export function SourceCard({ source }: { source: Source }) {
           disabled={isBusy}
           onClick={() => reindex.mutate(source.id)}
         >
-          {source.kind === 'website' ? 'Re-crawl' : 'Re-index'}
+          {source.kind === 'website' ? 'Re-crawl' : source.folder ? 'Read again' : 'Re-index'}
         </button>
 
         {!confirmingDelete ? (
