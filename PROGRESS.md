@@ -65,7 +65,7 @@ when CI is green.
 | 1     | Phrase search: `"binary search"` checks word positions          | Done    |
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Done    |
-| 2     | Obsidian live sync: watch a local folder with `inotify`         | Planned |
+| 2     | Obsidian live sync: watch a local folder with `inotify`         | In progress |
 | 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
 
 ## What could come next
@@ -402,4 +402,20 @@ when CI is green.
   are normal in a vault and never flagged. Words are counted while reading,
   outside the lock.
 - Sources page: amber "Ready, with warnings" badge and the warning text.
+
+### 2026-12-17 · Stage 2, part A: the watch module
+- `folder_scan`: a snapshot of a folder = path -> (last write time, size),
+  hidden folders and linked folders skipped; `diff` walks two sorted
+  snapshots side by side -> added / modified / removed.
+  `normalize_folder_input` turns `C:\Users\...` into `/mnt/c/Users/...`.
+- `FolderWatcher`: one thread, `poll()` on an inotify fd and an eventfd
+  (to wake it). inotify notifications are debounced (300 ms quiet, at most
+  2 s); new subfolders get watches too; inotify folders also get a safety
+  look every 60 s. Poll mode looks every 3 s.
+- `auto` mode polls when inotify can't see the changes: paths under
+  `/mnt/` (WSL2 Windows drives) and 9p/NFS/SMB/FUSE filesystems
+  (`statfs`). A missing folder or the inotify limit also falls back to
+  polling.
+- The watcher only says WHEN to look; the diff says WHAT changed, so a
+  lost notification is caught by the next look.
 
