@@ -52,6 +52,22 @@ public:
     /// keeps every posting list sorted without any sorting.
     DocId add_document(std::string_view text);
 
+    /// Same, for a document with a title. The title's words come first
+    /// (positions 0, 1, ...), the body's words after them, so the index can
+    /// tell a title match from a body match with one comparison:
+    ///
+    ///   title "BM25 basics", body "Ranking with BM25"
+    ///   bm25 -> positions {0, 5}     title_length = 2
+    ///           0 < 2: in the title;  5 >= 2: in the body
+    ///
+    /// One position is skipped between the two, so a phrase can't start at
+    /// the end of the title and go on in the body.
+    DocId add_document(std::string_view title, std::string_view body);
+
+    /// Number of title words of a document (0 if none, unknown or removed).
+    /// A posting's term is in the title when positions.front() < this.
+    [[nodiscard]] std::uint32_t title_length(DocId doc) const;
+
     /// Removes a document and all its postings. Returns false if the id is
     /// unknown or already removed.
     bool remove_document(DocId doc);
@@ -97,7 +113,8 @@ public:
 private:
     /// What the index remembers about one document.
     struct DocumentInfo {
-        std::uint32_t length = 0;          ///< number of words
+        std::uint32_t length = 0;          ///< number of words (title + body)
+        std::uint32_t title_length = 0;    ///< of which in the title
         std::vector<std::string> terms;    ///< its distinct terms, to remove it fast
         bool alive = false;
     };
@@ -108,6 +125,10 @@ private:
         using is_transparent = void;
         std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
     };
+
+    /// Adds the words of one part (title or body), starting at word number
+    /// `first_position`.
+    void add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position);
 
     /// The distinct folded terms of a query, in no particular order.
     static std::vector<std::string> query_terms(std::string_view query);

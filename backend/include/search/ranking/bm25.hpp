@@ -22,6 +22,11 @@ struct Bm25Params {
     /// 1 = fully normalized. A match in a short note counts more than the
     /// same match in a long book.
     double b = 0.75;
+
+    /// Title boost: a query word that is in the document's title adds
+    /// title_boost * idf on top of its normal BM25 part. 1 = a title match
+    /// is worth about one more match in an average-length text; 0 = off.
+    double title_boost = 1.0;
 };
 
 /// How much one query term added to a document's score, with the numbers
@@ -29,10 +34,11 @@ struct Bm25Params {
 struct TermContribution {
     std::string term;           ///< folded index term, e.g. "park"
     std::string label;          ///< how to show it, e.g. "park" or "fuzzy (for fuzy)"
-    std::uint32_t tf = 0;       ///< times it appears in the document
+    std::uint32_t tf = 0;       ///< times it appears in the document (in the title, for title parts)
     double idf = 0.0;           ///< how rare it is across all documents
     double weight = 1.0;        ///< 1 for exact words, less for typo matches
     double value = 0.0;         ///< its share of the score
+    bool in_title = false;      ///< true = the title boost part, not the BM25 part
 };
 
 /// One term to score. A plain query word has weight 1. Typo-tolerant search
@@ -59,6 +65,7 @@ struct ScoredDocument {
 ///   idf(t)      = ln(1 + (N - df + 0.5) / (df + 0.5))
 ///   part(t, d)  = idf(t) * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len(d) / avglen))
 ///   score(d)    = sum of part(t, d) over the query terms d contains
+///   (+ title_boost * idf(t) for each query term in d's title)
 ///
 ///   N = documents in the index,  df = documents containing t,
 ///   tf = times t appears in d,   len(d) / avglen = d's length vs average.

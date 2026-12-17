@@ -92,7 +92,28 @@ std::vector<ScoredDocument> Bm25Ranker::rank_terms(const std::vector<QueryTerm>&
                 .idf = term_idf,
                 .weight = query_term.weight,
                 .value = value,
+                .in_title = false,
             });
+
+            // Title boost. The title's words have the smallest positions
+            // (see InvertedIndex::add_document), so the term is in the title
+            // exactly when its first position is below the title's length.
+            const std::uint32_t title_length = index_.title_length(posting.doc);
+            if (params_.title_boost > 0.0 && posting.positions.front() < title_length) {
+                const auto in_title = std::ranges::count_if(posting.positions,
+                                                            [&](std::uint32_t p) { return p < title_length; });
+                const double bonus = query_term.weight * term_idf * params_.title_boost;
+                scored.score += bonus;
+                scored.contributions.push_back(TermContribution{
+                    .term = term,
+                    .label = query_term.label.empty() ? term : query_term.label,
+                    .tf = static_cast<std::uint32_t>(in_title),
+                    .idf = term_idf,
+                    .weight = query_term.weight,
+                    .value = bonus,
+                    .in_title = true,
+                });
+            }
         }
     }
 

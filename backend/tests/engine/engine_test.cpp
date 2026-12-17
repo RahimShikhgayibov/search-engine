@@ -195,6 +195,26 @@ TEST_F(EngineTest, ExplanationsAddUpToTheScore) {
     EXPECT_TRUE(engine->search(query("binary")).results[0].explanation.empty());
 }
 
+TEST_F(EngineTest, TitleMatchesComeFirstAndShowInTheExplanation) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "weekly.txt", .bytes = "This week: ranking with bm25 and tries."},
+                        {.path = "BM25.txt", .bytes = "This page: ranking with bm25 and tries."}});
+    engine->wait_idle();
+    SearchRequest request = query("bm25");
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    ASSERT_EQ(response.results.size(), 2u);
+    EXPECT_EQ(response.results[0].title, "BM25");
+    const auto& explanation = response.results[0].explanation;
+    ASSERT_EQ(explanation.size(), 2u);
+    EXPECT_EQ(explanation[0].label, "BM25: 'bm25'");
+    EXPECT_EQ(explanation[1].label, "BM25: 'bm25' in title");
+    EXPECT_TRUE(explanation[1].detail.ends_with("boost=1.0")) << explanation[1].detail;
+    EXPECT_NEAR(explanation[0].value + explanation[1].value, response.results[0].score, 1e-9);
+}
+
 TEST_F(EngineTest, FiltersBySourceAndPaginates) {
     upload_notes();
     engine->add_upload("Other", SourceKind::files, "", {{.path = "a.txt", .bytes = "binary trees"}, {.path = "b.txt", .bytes = "binary heaps"}});

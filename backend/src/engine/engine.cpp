@@ -231,7 +231,7 @@ struct Engine::State {
     /// Puts a document into the index and the maps.
     void add_document(StoredDocument doc) {
         ++index_version;
-        doc.doc = index.add_document(doc.data.title + "\n" + doc.data.plain);
+        doc.doc = index.add_document(doc.data.title, doc.data.plain);
         document_by_doc[doc.doc] = doc.id;
         std::string id = doc.id;
         documents[id] = std::move(doc);
@@ -777,9 +777,11 @@ SearchResponse Engine::search(const SearchRequest& request) const {
             if (request.explain) {
                 for (const auto& part : scored_doc->contributions) {
                     std::string detail = std::format("tf={}, idf={:.2f}", part.tf, part.idf);
+                    if (part.in_title) detail += std::format(", boost={:.1f}", state_->options.bm25.title_boost);
                     if (part.weight < 1.0) detail += std::format(", weight={:.2f}", part.weight);
-                    result.explanation.push_back(
-                        {.label = std::format("BM25: '{}'", part.label), .value = part.value, .detail = detail});
+                    const std::string label = part.in_title ? std::format("BM25: '{}' in title", part.label)
+                                                            : std::format("BM25: '{}'", part.label);
+                    result.explanation.push_back({.label = label, .value = part.value, .detail = detail});
                 }
             }
             response.results.push_back(std::move(result));

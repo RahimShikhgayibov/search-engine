@@ -53,6 +53,21 @@ Each step builds on the previous one. The contract in
 
 **All steps are done** (step 10 was folded into step 5).
 
+## Daily-use roadmap (from 2026-12-17)
+
+Rahim's order, to turn the project into a product he uses every day
+(Azerbaijani notes, Obsidian, university PDFs). One PR per item, merged
+when CI is green.
+
+| Stage | Item                                                            | Status  |
+|-------|-----------------------------------------------------------------|---------|
+| 1     | Title boost: a query word in the title adds `boost × idf`       | Done    |
+| 1     | Phrase search: `"binary search"` checks word positions          | Planned |
+| 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Planned |
+| 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Planned |
+| 2     | Obsidian live sync: watch a local folder with `inotify`         | Planned |
+| 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
+
 ## What could come next
 
 - **RAG** ("ask a question" over your sources): the search engine is the
@@ -352,3 +367,12 @@ Each step builds on the previous one. The contract in
 - Two bugs found this way and fixed: form-feed boxes in PDF snippets and
   long unrounded scores.
 - `scripts/run-local.sh`: build everything and run the product.
+
+### 2026-12-17 · Stage 1: title boost
+- The index puts the title's words first and remembers how many there are
+  (`title_length`); a term is in the title when its first position is
+  below that. No second index needed. One position is skipped between
+  title and body, so a phrase never spans both.
+- BM25 adds `title_boost × idf` (default 1, × weight for typo matches) and
+  shows it as its own `... in title` line in the scoring panel.
+
