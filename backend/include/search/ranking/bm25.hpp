@@ -48,9 +48,11 @@ struct QueryTerm {
     std::string term;   ///< folded index term (or a stem, see below)
     double weight = 1.0;
     std::string label;  ///< empty = use `term`
-    /// true: `term` is a stem, looked up among stems (any form of the word,
-    /// InvertedIndex::stem_postings) instead of exact words.
+    /// true: look the word up by its stems (any form of the word,
+    /// InvertedIndex::stem_postings) instead of as an exact word. `stems`
+    /// then holds them; several are merged so the word counts once.
     bool stem = false;
+    std::vector<std::string> stems = {};
 };
 
 /// One search result before it is turned into JSON.

@@ -6,23 +6,46 @@
 #include <vector>
 
 using search::text::has_azerbaijani_letter;
+using search::text::looks_azerbaijani;
+using search::text::query_stems;
 using search::text::word_stems;
 
 using Stems = std::vector<std::string>;
 
-TEST(Stemming, EnglishWordsGetTheirSnowballStem) {
-    EXPECT_EQ(word_stems("Indexing", "indexing"), (Stems{"index"}));
-    EXPECT_EQ(word_stems("index", "index"), (Stems{"index"}));  // the base form has a stem too
+TEST(Stemming, EnglishTextGetsEnglishStems) {
+    EXPECT_EQ(word_stems("Indexing", "indexing", false), (Stems{"index"}));
+    EXPECT_EQ(word_stems("index", "index", false), (Stems{"index"}));  // the base form has a stem too
+    // No Azerbaijani stemming of English text: "garden" is not "gar" + -dən.
+    EXPECT_EQ(word_stems("garden", "garden", false), (Stems{"garden"}));
+}
+
+TEST(Stemming, WordsWithAzerbaijaniLettersGetAzerbaijaniStems) {
+    EXPECT_EQ(word_stems("Şəhərdə", "seherde", false), (Stems{"seher"}));  // even in English text
+    EXPECT_EQ(word_stems("Şəhərdə", "seherde", true), (Stems{"seher"}));   // never English ones
+}
+
+TEST(Stemming, PlainWordsInAzerbaijaniTextGetBoth) {
+    // "kitablar" has no special letter: Azerbaijani or English? Both.
+    EXPECT_EQ(word_stems("kitablar", "kitablar", true), (Stems{"kitab", "kitablar"}));
+    EXPECT_EQ(word_stems("indexing", "indexing", true), (Stems{"indexing", "index"}));
+}
+
+TEST(Stemming, QueryWordsGetEveryLanguageTheyMayBeIn) {
+    // Typed without Azerbaijani letters, still finds şəhərdə.
+    EXPECT_EQ(query_stems("seherde", "seherde"), (Stems{"seher", "seherd"}));
+    EXPECT_EQ(query_stems("şəhərdə", "seherde"), (Stems{"seher"}));
 }
 
 TEST(Stemming, NumbersAndCodesAreNotStemmed) {
-    EXPECT_TRUE(word_stems("BM25", "bm25").empty());
-    EXPECT_TRUE(word_stems("2026", "2026").empty());
+    EXPECT_TRUE(word_stems("BM25", "bm25", true).empty());
+    EXPECT_TRUE(query_stems("2026", "2026").empty());
 }
 
-TEST(Stemming, AzerbaijaniWordsAreLeftForTheirOwnStemmer) {
-    EXPECT_TRUE(word_stems("şəhərdə", "seherde").empty());
-    EXPECT_TRUE(word_stems("Gözəl", "gozel").empty());
+TEST(Stemming, AzerbaijaniTextHasManyAzerbaijaniLetters) {
+    EXPECT_TRUE(looks_azerbaijani(10, 5));    // Azerbaijani prose: about half
+    EXPECT_TRUE(looks_azerbaijani(10, 1));    // one word in ten is enough
+    EXPECT_FALSE(looks_azerbaijani(100, 2));  // a couple of names in English text
+    EXPECT_FALSE(looks_azerbaijani(0, 0));
 }
 
 TEST(Stemming, KnowsTheAzerbaijaniLetters) {

@@ -1,4 +1,5 @@
 #include "search/engine/engine.hpp"
+#include "search/text/unicode.hpp"
 
 #include <gtest/gtest.h>
 
@@ -349,14 +350,74 @@ TEST_F(EngineTest, AutocompleteOffersRealWordsNotStems) {
     EXPECT_EQ(engine->suggest("stud", 5), (std::vector<std::string>{"studies", "studying"}));
 }
 
-TEST_F(EngineTest, WordsWithAzerbaijaniLettersAreNotStemmedAsEnglish) {
-    // "şəhərdə" would lose its ending to nothing sensible in English; the
-    // Azerbaijani stemmer comes in the next step.
-    engine->add_upload("Notes", SourceKind::files, "",
-                       {{.path = "a.txt", .bytes = "Şəhərdə yaşayıram."}, {.path = "b.txt", .bytes = "Şəhər böyükdür."}});
+TEST_F(EngineTest, AzerbaijaniFormsFindEachOther) {
+    engine->add_upload("Qeydlər", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "Şəhərdə yaşayıram."},
+                        {.path = "b.txt", .bytes = "Şəhərlər böyükdür."},
+                        {.path = "c.txt", .bytes = "Bakı gözəl şəhərdir."},
+                        {.path = "d.txt", .bytes = "Alma ağacı bağdadır."}});
     engine->wait_idle();
 
-    EXPECT_EQ(engine->search(query("şəhər")).total, 1u);
+    EXPECT_EQ(engine->search(query("şəhər")).total, 3u);
+    EXPECT_EQ(engine->search(query("seherler")).total, 3u);  // typed without ə: still all three
+    EXPECT_FALSE(engine->search(query("şəhər")).did_you_mean.has_value());
+    EXPECT_EQ(engine->search(query("alma")).total, 1u);
+}
+
+TEST_F(EngineTest, AzerbaijaniHomonymsStayApart) {
+    engine->add_upload("Qeydlər", SourceKind::files, "",
+                       {{.path = "toy.txt", .bytes = "Gəlin toya gəldi."}, {.path = "gel.txt", .bytes = "Tez gəl!"}});
+    engine->wait_idle();
+
+    // "gəl" (come) does not find "gəlin" (bride), and the other way round.
+    const auto come = engine->search(query("gəl"));
+    ASSERT_EQ(come.total, 1u);
+    EXPECT_EQ(come.results[0].title, "gel");
+    const auto bride = engine->search(query("gəlin"));
+    ASSERT_EQ(bride.total, 1u);
+    EXPECT_EQ(bride.results[0].title, "toy");
+}
+
+TEST_F(EngineTest, AzerbaijaniFormsAreHighlightedAsWritten) {
+    engine->add_upload("Qeydlər", SourceKind::files, "", {{.path = "a.txt", .bytes = "Şəhərlərdə və şəhərdə."}});
+    engine->wait_idle();
+
+    const auto result = engine->search(query("şəhər")).results.at(0);
+
+    std::vector<std::string> marked;
+    for (const auto& h : result.highlights) {
+        if (h.field != "snippet") continue;
+        // Ranges are UTF-16; these letters are all in the BMP, so convert via code points.
+        const std::u32string text = search::text::to_code_points(result.snippet);
+        marked.push_back(search::text::from_code_points(text.substr(h.range.start, h.range.end - h.range.start)));
+    }
+    EXPECT_EQ(marked, (std::vector<std::string>{"Şəhərlərdə", "şəhərdə"}));
+}
+
+TEST_F(EngineTest, AWordWithSeveralPossibleStemsCountsOnce) {
+    engine->add_upload("Qeydlər", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "Dərin nəfəs aldı."}, {.path = "b.txt", .bytes = "Onun nəfəsi kəsildi."}});
+    engine->wait_idle();
+    SearchRequest request = query("nəfəsi");  // stems: nəfə, nəfəs, nəfəsi
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    ASSERT_EQ(response.total, 2u);
+    EXPECT_EQ(response.results[0].title, "b");  // the typed form first
+    for (const auto& result : response.results) {
+        int any_form = 0;
+        for (const auto& line : result.explanation) any_form += line.label.find("(any form)") != std::string::npos;
+        EXPECT_LE(any_form, 1) << result.title;  // one "any form" part per word, not one per stem
+    }
+}
+
+TEST_F(EngineTest, EnglishTextIsNotCutWithAzerbaijaniEndings) {
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "a.txt", .bytes = "The garden is golden."}});
+    engine->wait_idle();
+
+    // In an Azerbaijani text "garden" could be gar + -dən; in English text it isn't.
+    EXPECT_EQ(engine->search(query("gar")).total, 0u);
 }
 
 TEST_F(EngineTest, FiltersBySourceAndPaginates) {
@@ -399,8 +460,9 @@ TEST_F(EngineTest, ShowsADocumentWithItsMatchesMarked) {
     const DocumentView view = engine->document(id, "seher");
 
     EXPECT_EQ(view.content, "# Şəhər\n\nBakı **gözəl** şəhərdir.");  // Markdown as written
-    ASSERT_EQ(view.highlights.size(), 1u);
-    EXPECT_EQ(view.highlights[0], (Range{.start = 2, .end = 7}));  // "Şəhər" after "# "
+    ASSERT_EQ(view.highlights.size(), 2u);
+    EXPECT_EQ(view.highlights[0], (Range{.start = 2, .end = 7}));    // "Şəhər" after "# "
+    EXPECT_EQ(view.highlights[1], (Range{.start = 24, .end = 32}));  // "şəhərdir": a form of şəhər
     EXPECT_FALSE(view.has_file);
     EXPECT_THROW((void)engine->document("d999", ""), EngineError);
 }

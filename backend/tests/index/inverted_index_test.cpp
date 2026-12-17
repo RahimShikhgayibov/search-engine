@@ -324,3 +324,26 @@ TEST(InvertedIndex, RemovingADocumentRemovesItsStems) {
     EXPECT_TRUE(index.stem_postings("run").empty());
 }
 
+TEST(InvertedIndex, KnowsWhichDocumentsLookAzerbaijani) {
+    InvertedIndex index;
+    const DocId az = index.add_document("Qeydlər", "Bakı gözəl şəhərdir, kitablar burada.");
+    const DocId en = index.add_document("Notes", "Indexing notes about Şəhər and other places in the world.");
+
+    EXPECT_TRUE(index.is_azerbaijani(az));
+    EXPECT_FALSE(index.is_azerbaijani(en));
+    // Plain a-z words of the Azerbaijani text get Azerbaijani stems too.
+    EXPECT_EQ(index.stem_postings("kitab").size(), 1u);
+}
+
+TEST(InvertedIndex, SeveralStemsMergeIntoOneList) {
+    InvertedIndex index;
+    const DocId a = index.add_document("indexing runs");  // stems index, run
+    const DocId b = index.add_document("running");        // stem run
+
+    const auto merged = index.stem_postings(std::vector<std::string>{"run", "index"});
+
+    // One posting per document, positions of either stem, each once.
+    EXPECT_EQ(merged, (std::vector<Posting>{{.doc = a, .positions = {0, 1}}, {.doc = b, .positions = {0}}}));
+    EXPECT_TRUE(index.stem_postings(std::vector<std::string>{"nothing"}).empty());
+}
+

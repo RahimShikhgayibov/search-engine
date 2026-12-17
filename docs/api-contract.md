@@ -49,10 +49,12 @@ must allow its origin (e.g. `http://localhost:5173`).
 | `explain`  | bool   | no       | `false` | Add `explanation` to each result.      |
 | `source`   | string | no       |         | Only search this source id.            |
 
-**Forms of a word.** Words are also matched by their stem (English: the
-Snowball/Porter2 stemmer): `indexing` finds `indexes` and `indexed`, ranked
-below the typed form. Highlights mark each form as it is written. Phrases,
-typo tolerance and autocomplete use exact words only.
+**Forms of a word.** Words are also matched by their stem, ranked below
+the typed form: English with the Snowball/Porter2 stemmer (`indexing` finds
+`indexes`), Azerbaijani with a light stemmer (`şəhər` finds `şəhərdə`,
+`şəhərlər`, `şəhərdir`; `alma`, `gəlin` stay whole). Highlights mark each
+form as it is written. Phrases, typo tolerance and autocomplete use exact
+words only.
 
 **Phrases.** Words in double quotes (`"`, `“ ”` or `« »`) must appear next to
 each other, in that order: `"binary search" trie` finds documents with the

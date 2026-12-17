@@ -38,7 +38,9 @@ std::string collapse_whitespace(std::string_view text) {
 bool Marks::matches(const text::Token& token, std::string_view text) const {
     if (terms.contains(token.term)) return true;
     if (stems.empty()) return false;
-    for (const std::string& stem : text::word_stems(text.substr(token.start, token.length), token.term)) {
+    // Every language the word could be in: a highlight is only a guess at
+    // what the user looks for, and stems only exist for query words.
+    for (const std::string& stem : text::query_stems(text.substr(token.start, token.length), token.term)) {
         if (stems.contains(stem)) return true;
     }
     return false;

@@ -1110,23 +1110,32 @@ ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index
             if (part.phrase) phrase.push_back(token.term);
 
             if (known && scored.insert(token.term).second) {
-                out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}, .stem = false});
+                out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}, .stem = false, .stems = {}});
                 out.highlight.terms.insert(token.term);
             }
             // Other forms, by stem (not inside quotes: a phrase is "exactly this").
+            // A word may have several possible stems (Azerbaijani "nəfəsi":
+            // nəfəs or nəfə); together they are ONE term, so it counts once.
             bool has_forms = false;
             if (!part.phrase) {
-                for (const std::string& stem : text::word_stems(surface, token.term)) {
-                    const auto& forms = index.stem_postings(stem);
-                    if (forms.empty()) continue;
-                    has_forms = true;
-                    if (!scored_stems.insert(stem).second) continue;
-                    // If every occurrence of the stem IS this exact word, the
-                    // stem finds nothing new: skip it (no double counting).
-                    if (known && same_occurrences(forms, index.postings(token.term))) continue;
-                    out.terms.push_back(
-                        {.term = stem, .weight = kStemWeight, .label = typed + " (any form)", .stem = true});
-                    out.highlight.stems.insert(stem);
+                std::vector<std::string> stems;
+                for (std::string& stem : text::query_stems(surface, token.term)) {
+                    if (!index.stem_postings(stem).empty()) stems.push_back(std::move(stem));
+                }
+                has_forms = !stems.empty();
+                std::string key;  // to score each set of stems once
+                for (const std::string& stem : stems) key += stem + ' ';
+                const auto forms = index.stem_postings(stems);
+                // If every occurrence of the stems IS this exact word, they
+                // find nothing new: skip them (no double counting).
+                if (has_forms && scored_stems.insert(key).second &&
+                    !(known && same_occurrences(forms, index.postings(token.term)))) {
+                    out.highlight.stems.insert(stems.begin(), stems.end());
+                    out.terms.push_back({.term = stems.front(),
+                                         .weight = kStemWeight,
+                                         .label = typed + " (any form)",
+                                         .stem = true,
+                                         .stems = std::move(stems)});
                 }
             }
             if (known || has_forms) {
@@ -1148,6 +1157,7 @@ ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index
                         .weight = 1.0 / (1.0 + static_cast<double>(candidate.distance)),
                         .label = std::format("{} (for {})", shown(candidate.term), typed),
                         .stem = false,
+                        .stems = {},
                     });
                     out.highlight.terms.insert(candidate.term);
                 }

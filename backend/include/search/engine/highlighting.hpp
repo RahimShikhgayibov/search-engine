@@ -18,7 +18,7 @@ using TermSet = std::unordered_set<std::string>;
 ///
 ///   terms {"index"}           marks "Index", "INDEX"         (folded match)
 ///   stems {"index"}           also marks "indexing", "indexes": any word
-///                             whose stem is "index" (text::word_stems)
+///                             whose stem is "index" (text::query_stems)
 ///
 /// Marks are always placed on the words as they are written in the text:
 /// stemming only decides WHICH words are marked.

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -65,13 +66,27 @@ DocId InvertedIndex::add_document(std::string_view title, std::string_view body)
     }
     const auto doc = static_cast<DocId>(documents_.size());
 
+    const auto title_tokens = text::tokenize(title);
+    const auto body_tokens = text::tokenize(body);
+
+    // Which language? Decides which stemmers its words get (see
+    // text::word_stems).
+    std::size_t with_az_letters = 0;
+    for (const auto* part : {&title_tokens, &body_tokens}) {
+        const std::string_view text = part == &title_tokens ? title : body;
+        for (const text::Token& token : *part) {
+            if (text::has_azerbaijani_letter(text.substr(token.start, token.length))) ++with_az_letters;
+        }
+    }
+
     DocumentInfo info;
     info.alive = true;
-    add_tokens(doc, info, title, 0);
+    info.azerbaijani = text::looks_azerbaijani(title_tokens.size() + body_tokens.size(), with_az_letters);
+    add_tokens(doc, info, title, title_tokens, 0);
     info.title_length = info.length;
     // The body starts one position after the title (see the header): a
     // phrase never spans the two.
-    add_tokens(doc, info, body, info.title_length == 0 ? 0 : info.title_length + 1);
+    add_tokens(doc, info, body, body_tokens, info.title_length == 0 ? 0 : info.title_length + 1);
 
     total_length_ += info.length;
     documents_.push_back(std::move(info));
@@ -90,8 +105,8 @@ bool InvertedIndex::add_posting(std::vector<Posting>& list, DocId doc, std::uint
     return first;
 }
 
-void InvertedIndex::add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position) {
-    const auto tokens = text::tokenize(text);
+void InvertedIndex::add_tokens(DocId doc, DocumentInfo& info, std::string_view text,
+                               const std::vector<text::Token>& tokens, std::uint32_t first_position) {
     info.length += static_cast<std::uint32_t>(tokens.size());
 
     for (const text::Token& token : tokens) {
@@ -108,11 +123,15 @@ void InvertedIndex::add_tokens(DocId doc, DocumentInfo& info, std::string_view t
         }
 
         // The same occurrence, filed under its stem too (same position).
-        for (std::string& stem : text::word_stems(surface, token.term)) {
+        for (std::string& stem : text::word_stems(surface, token.term, info.azerbaijani)) {
             if (add_posting(stem_postings_[stem], doc, position)) info.stems.push_back(std::move(stem));
         }
     }
 }
+bool InvertedIndex::is_azerbaijani(DocId doc) const {
+    return doc < documents_.size() && documents_[doc].alive && documents_[doc].azerbaijani;
+}
+
 std::uint32_t InvertedIndex::title_length(DocId doc) const {
     if (doc >= documents_.size() || !documents_[doc].alive) {
         return 0;
@@ -167,6 +186,26 @@ const std::vector<Posting>& InvertedIndex::postings(std::string_view term) const
 const std::vector<Posting>& InvertedIndex::stem_postings(std::string_view stem) const {
     auto entry = stem_postings_.find(stem);
     return entry == stem_postings_.end() ? kNoPostings : entry->second;
+}
+
+std::vector<Posting> InvertedIndex::stem_postings(const std::vector<std::string>& stems) const {
+    if (stems.size() == 1) return stem_postings(stems.front());
+    // Merge by document (each list is sorted by doc), then union positions.
+    std::map<DocId, std::vector<std::uint32_t>> merged;
+    for (const std::string& stem : stems) {
+        for (const Posting& posting : stem_postings(stem)) {
+            auto& positions = merged[posting.doc];
+            positions.insert(positions.end(), posting.positions.begin(), posting.positions.end());
+        }
+    }
+    std::vector<Posting> out;
+    out.reserve(merged.size());
+    for (auto& [doc, positions] : merged) {
+        std::sort(positions.begin(), positions.end());
+        positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+        out.push_back(Posting{.doc = doc, .positions = std::move(positions)});
+    }
+    return out;
 }
 
 std::vector<std::string> InvertedIndex::query_terms(std::string_view query) {
