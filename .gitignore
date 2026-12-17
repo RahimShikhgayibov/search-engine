@@ -10,3 +10,6 @@ dist/
 
 # C++ build output
 backend/build/
+
+# search-server data (sources, documents, uploaded files)
+/data/

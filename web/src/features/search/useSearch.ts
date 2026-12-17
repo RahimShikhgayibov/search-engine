@@ -12,13 +12,14 @@
  * 3. Loading/error state, retries and refetching come for free.
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { usesRealApi } from '../../api/client'
 import { search } from '../../api/search'
 
 /**
- * Results per page. 5 while the mock has only 12 documents, so pagination
- * is visible; raise to 10 (the API default) with a real corpus.
+ * Results per page: 10 (the API default) with the real backend; 5 with the
+ * mock, whose 12 demo documents would otherwise never show pagination.
  */
-export const PAGE_SIZE = 5
+export const PAGE_SIZE = usesRealApi ? 10 : 5
 
 interface UseSearchOptions {
   q: string

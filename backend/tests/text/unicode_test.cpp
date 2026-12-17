@@ -34,3 +34,9 @@ TEST(Unicode, AlignToCharStartNeverSplitsALetter) {
     EXPECT_EQ(align_to_char_start(text, 2), 1u);  // middle of 'ş' -> its start
     EXPECT_EQ(align_to_char_start(text, 99), text.size());
 }
+
+TEST(Unicode, SanitizeTurnsControlCharactersIntoSpaces) {
+    // PDF text has a form feed (\f) at the end of every page.
+    EXPECT_EQ(sanitize_utf8(std::string("page one\fpage two\x01\x7F")), "page one page two  ");
+    EXPECT_EQ(sanitize_utf8("tabs\tand\nlines stay"), "tabs\tand\nlines stay");
+}

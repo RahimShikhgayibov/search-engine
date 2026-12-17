@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { getDocument } from '../../api/documents'
-import { ApiError } from '../../api/client'
+import { ApiError, apiUrl } from '../../api/client'
 import { normalizeRanges } from '../../shared/highlight'
 import { obsidianUrl, pdfUrl } from '../../shared/openLinks'
 import { DOCUMENT_TYPE_BADGE, describeLocation } from '../../shared/sourceLabels'
@@ -76,7 +76,8 @@ export function DocumentPage() {
   }
 
   const obsidian = obsidianUrl(doc.source, doc.location)
-  const pdf = doc.location.type === 'pdf' ? pdfUrl(doc.fileUrl, doc.location.page) : undefined
+  // fileUrl is a backend path ("/api/documents/7/file"): it must point at the API server.
+  const pdf = doc.location.type === 'pdf' ? pdfUrl(doc.fileUrl && apiUrl(doc.fileUrl), doc.location.page) : undefined
   const web = doc.location.type === 'web' ? doc.location.url : undefined
 
   return (

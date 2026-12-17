@@ -2,21 +2,30 @@
  * Low-level HTTP helpers shared by every API module.
  *
  * Which backend is used depends on one environment variable:
- *   - VITE_API_BASE_URL not set                -> the in-browser mock (src/mock)
- *   - VITE_API_BASE_URL=http://localhost:5000  -> the real .NET API
+ *   - VITE_API_BASE_URL not set or empty       -> the in-browser mock (src/mock)
+ *   - VITE_API_BASE_URL=/                      -> the real C++ API on the same
+ *                                                 server as the app (search-server
+ *                                                 --web, or the Vite dev proxy)
+ *   - VITE_API_BASE_URL=http://localhost:5000  -> the real C++ API elsewhere
  *
  * So switching to the real backend is a config change, not a code change.
  * See web/.env.example.
  */
 
-const API_BASE_URL: string | undefined = import.meta.env.VITE_API_BASE_URL
+const RAW_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? ''
 
 /** True when the app talks to the real backend instead of the mock. */
-export const usesRealApi = Boolean(API_BASE_URL)
+export const usesRealApi = RAW_BASE_URL.trim() !== ''
 
-/** Full URL of a backend path, e.g. for links to files. */
+/** "/" -> "" (same server), "http://x:5000/" -> "http://x:5000". */
+const API_BASE_URL = RAW_BASE_URL.trim().replace(/\/+$/, '')
+
+/**
+ * Full URL of a backend path, e.g. for links to files. Absolute URLs (and
+ * the mock's blob: links) are returned as they are.
+ */
 export function apiUrl(path: string): string {
-  return `${API_BASE_URL ?? ''}${path}`
+  return path.startsWith('/') ? `${API_BASE_URL}${path}` : path
 }
 
 /** An HTTP error from the backend, with the status code kept for the UI. */
