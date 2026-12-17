@@ -56,16 +56,31 @@ std::vector<DocId> doc_ids(const std::vector<Posting>& list) {
 
 }  // namespace
 
-DocId InvertedIndex::add_document(std::string_view text) {
+DocId InvertedIndex::add_document(std::string_view text) { return add_document({}, text); }
+
+DocId InvertedIndex::add_document(std::string_view title, std::string_view body) {
     if (documents_.size() >= std::numeric_limits<DocId>::max()) {
         throw std::length_error("InvertedIndex: too many documents");
     }
     const auto doc = static_cast<DocId>(documents_.size());
-    const auto tokens = text::tokenize(text);
 
     DocumentInfo info;
-    info.length = static_cast<std::uint32_t>(tokens.size());
     info.alive = true;
+    add_tokens(doc, info, title, 0);
+    info.title_length = info.length;
+    // The body starts one position after the title (see the header): a
+    // phrase never spans the two.
+    add_tokens(doc, info, body, info.title_length == 0 ? 0 : info.title_length + 1);
+
+    total_length_ += info.length;
+    documents_.push_back(std::move(info));
+    ++live_documents_;
+    return doc;
+}
+
+void InvertedIndex::add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position) {
+    const auto tokens = text::tokenize(text);
+    info.length += static_cast<std::uint32_t>(tokens.size());
 
     for (const text::Token& token : tokens) {
         std::vector<Posting>& list = postings_[token.term];
@@ -82,13 +97,15 @@ DocId InvertedIndex::add_document(std::string_view text) {
             info.terms.push_back(token.term);  // first time we see this term here
         }
         // Tokens come in text order, so positions are appended ascending.
-        list.back().positions.push_back(static_cast<std::uint32_t>(token.position));
+        list.back().positions.push_back(first_position + static_cast<std::uint32_t>(token.position));
     }
+}
 
-    total_length_ += info.length;
-    documents_.push_back(std::move(info));
-    ++live_documents_;
-    return doc;
+std::uint32_t InvertedIndex::title_length(DocId doc) const {
+    if (doc >= documents_.size() || !documents_[doc].alive) {
+        return 0;
+    }
+    return documents_[doc].title_length;
 }
 
 bool InvertedIndex::remove_document(DocId doc) {

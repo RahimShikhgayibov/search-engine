@@ -179,3 +179,40 @@ TEST(InvertedIndex, AverageLengthOfAnEmptyIndexIsZero) {
 
     EXPECT_DOUBLE_EQ(index.average_document_length(), 0.0);
 }
+
+// ── Titles ──────────────────────────────────────────────────────────────────
+
+TEST(InvertedIndex, TitleWordsComeFirstAndTheBodyAfterAGap) {
+    InvertedIndex index;
+
+    // Title: 2 words (positions 0, 1). Body starts at 3, not 2: one position
+    // is skipped so a phrase can't run from the title into the body.
+    const DocId doc = index.add_document("BM25 basics", "Ranking with BM25");
+
+    EXPECT_EQ(index.title_length(doc), 2u);
+    EXPECT_EQ(index.document_length(doc), 5u);  // 2 title + 3 body words
+    EXPECT_EQ(index.postings("bm25"), (std::vector<Posting>{{.doc = doc, .positions = {0, 5}}}));
+    EXPECT_EQ(index.postings("ranking"), (std::vector<Posting>{{.doc = doc, .positions = {3}}}));
+}
+
+TEST(InvertedIndex, WithoutATitleNothingChanges) {
+    InvertedIndex index;
+
+    const DocId plain = index.add_document("Ranking with BM25");
+    const DocId empty_title = index.add_document("", "Ranking with BM25");
+
+    EXPECT_EQ(index.title_length(plain), 0u);
+    EXPECT_EQ(index.title_length(empty_title), 0u);
+    EXPECT_EQ(index.postings("bm25")[0].positions, Positions{2});
+    EXPECT_EQ(index.postings("bm25")[1].positions, Positions{2});
+}
+
+TEST(InvertedIndex, RemovedDocumentsHaveNoTitle) {
+    InvertedIndex index;
+    const DocId doc = index.add_document("Title", "body");
+
+    index.remove_document(doc);
+
+    EXPECT_EQ(index.title_length(doc), 0u);
+    EXPECT_EQ(index.title_length(99), 0u);  // unknown id
+}

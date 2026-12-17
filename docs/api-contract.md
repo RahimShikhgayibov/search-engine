@@ -102,10 +102,14 @@ Every result also carries how its score was built (the "Show scoring" panel):
 
 ```json
 "explanation": [
-  { "label": "BM25: 'fuzzy' in title",   "value": 2.1, "detail": "tf=1, idf=1.79, boost=1.2" },
-  { "label": "BM25: 'fuzzy' in content", "value": 0.9, "detail": "tf=1, idf=1.79" }
+  { "label": "BM25: 'fuzzy'",          "value": 0.9,  "detail": "tf=1, idf=1.79" },
+  { "label": "BM25: 'fuzzy' in title", "value": 1.79, "detail": "tf=1, idf=1.79, boost=1.0" }
 ]
 ```
+
+- One `BM25: '<word>'` line per query word the document contains.
+- One extra `... in title` line when the word is also in the title: the
+  title boost, `boost × idf` (× weight for typo matches).
 
 - `value`s add up to `score` (the UI warns when they don't).
 - `label` is short; `detail` (optional) holds the raw numbers.

@@ -228,3 +228,63 @@ TEST(Bm25, WeightsScaleATermsShareOfTheScore) {
     EXPECT_EQ(half[0].contributions[0].label, "fuzzy (for fuzy)");
     EXPECT_EQ(full[0].contributions[0].label, "fuzzy");
 }
+
+// ── Title boost ─────────────────────────────────────────────────────────────
+
+TEST(Bm25, AWordInTheTitleScoresHigher) {
+    InvertedIndex index;
+    // Same body length, same tf: only the title differs.
+    const DocId in_body = index.add_document("Lecture notes", "ranking with bm25 today");
+    const DocId in_title = index.add_document("BM25 notes", "ranking with bm25 today");
+    const Bm25Ranker ranker(index);
+
+    const auto results = ranker.rank("bm25");
+
+    EXPECT_EQ(order(results), (Ids{in_title, in_body}));
+    // The title one has two parts: the normal BM25 part and the boost.
+    const ScoredDocument& top = results[0];
+    ASSERT_EQ(top.contributions.size(), 2u);
+    EXPECT_FALSE(top.contributions[0].in_title);
+    EXPECT_TRUE(top.contributions[1].in_title);
+    EXPECT_EQ(top.contributions[1].tf, 1u);  // once in the title
+    // boost = title_boost (1) * idf
+    EXPECT_NEAR(top.contributions[1].value, ranker.idf("bm25"), 1e-12);
+    EXPECT_NEAR(top.score, top.contributions[0].value + top.contributions[1].value, 1e-12);
+}
+
+TEST(Bm25, ATitleMatchCanBeatMoreBodyMatches) {
+    InvertedIndex index;
+    // A long text that names bm25 once in its title, and a note that only
+    // mentions it twice in passing: the title says what the document is about.
+    const DocId about = index.add_document("BM25", "a b c d e f g h i j bm25 k l m n o p q r s");
+    const DocId mentions = index.add_document("Misc", "a b c bm25 d e bm25 f g h i j k l m n o p q");
+    index.add_document("Other", "x y z");
+    const Bm25Ranker ranker(index);
+
+    EXPECT_EQ(order(ranker.rank("bm25")), (Ids{about, mentions}));
+}
+
+TEST(Bm25, TitleBoostZeroTurnsItOff) {
+    InvertedIndex index;
+    const DocId doc = index.add_document("BM25", "bm25");
+    const Bm25Ranker ranker(index, Bm25Params{.k1 = 1.2, .b = 0.75, .title_boost = 0.0});
+
+    const auto results = ranker.rank("bm25");
+
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].doc, doc);
+    EXPECT_EQ(results[0].contributions.size(), 1u);
+}
+
+TEST(Bm25, TypoMatchesGetAWeightedTitleBoost) {
+    InvertedIndex index;
+    index.add_document("Fuzzy search", "text");
+    index.add_document("Other", "text");
+    const Bm25Ranker ranker(index);
+
+    const auto results = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)"}});
+
+    ASSERT_EQ(results.size(), 1u);
+    ASSERT_EQ(results[0].contributions.size(), 2u);
+    EXPECT_NEAR(results[0].contributions[1].value, 0.5 * ranker.idf("fuzzy"), 1e-12);
+}
