@@ -39,8 +39,8 @@ Each step builds on the previous one. The contract in
 
 | Step | Build                                                      | Feeds this UI feature            |
 |------|------------------------------------------------------------|----------------------------------|
-| 1    | Tokenizer: text -> folded words (Azerbaijani-aware) — **in review** | everything                       |
-| 2    | Inverted index: word -> documents (+ positions)            | `/api/search`, `highlights`      |
+| 1    | Tokenizer: text -> folded words (Azerbaijani-aware) — **done** | everything                       |
+| 2    | Inverted index: word -> documents (+ positions), AND/OR matching — **in review** | `/api/search`, `highlights`      |
 | 3    | Ranking: TF-IDF first, then BM25                           | `score`, sort order              |
 | 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) | `/api/sources/upload` |
 | 5    | Background indexing + sources storage (status, counts)     | Sources page, polling            |
@@ -124,6 +124,15 @@ and cites them.
   A query typed without Azerbaijani letters finds text written with them.
 - **Offsets**: tokens keep byte offsets into the original UTF-8 text; the API
   converts them to UTF-16 indexes for the frontend (contract updated).
+- **Inverted index** (step 2): `term -> sorted list of {doc, positions}`.
+  Internal 4-byte `DocId`s (0, 1, 2, ...), never reused; documents are
+  added with increasing ids, so posting lists stay sorted for free.
+  Positions are kept for highlights and phrase search; the term frequency
+  is `positions.size()`. Stop words are **kept**: ranking (IDF) gives
+  common words little weight anyway, and dropping them would break phrase
+  search. Removal touches only the document's own terms. AND = two-pointer
+  intersection of sorted lists, rarest word first; OR = sorted merge.
+  Compression of posting lists (delta + varint) is a later optimization.
 - **CI**: GitHub Actions runs backend tests (sanitizer build + release
   build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
@@ -178,7 +187,7 @@ and cites them.
 - **Frontend for personal sources done.** Next: backend (see plan above),
   then Phase 7.
 
-### 2026-12-16 · Backend step 1: tokenizer in C++ (PR open, waiting for review)
+### 2026-12-16 · Backend step 1: tokenizer in C++ (merged, PR #11)
 - Language decision: C++20 (see Decisions). The first C# attempt (PR #10)
   was closed unmerged.
 - `search::text::tokenize(text)`: words = runs of letters/digits (+ their
@@ -189,3 +198,10 @@ and cites them.
   marks -> `ə`/`ı` mapping -> lowercase. Throws on invalid UTF-8.
 - 16 GoogleTest tests; clean under ASan + UBSan and `-Werror`.
 - Contract: highlight offsets are UTF-16 code units.
+
+### 2026-12-17 · Backend step 2: inverted index (PR open, waiting for review)
+- `search::index::InvertedIndex`: `add_document(text)` -> `DocId`,
+  `remove_document(id)`, `postings(term)`, `match_all(query)` (AND),
+  `match_any(query)` (OR), `document_length(id)`, counts.
+- Lookups by `string_view` without copying (transparent hash).
+- 17 new tests (33 total), clean under ASan + UBSan and `-Werror`.

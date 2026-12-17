@@ -1,0 +1,104 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace search::index {
+
+/// Internal number of a document inside the index: 0, 1, 2, ...
+///
+/// A 4-byte number instead of the document's real id (like "doc-1001") keeps
+/// every posting small; with millions of postings that matters. Ids are
+/// never reused, even after a document is removed.
+using DocId = std::uint32_t;
+
+/// "This term appears in this document, at these word positions."
+///
+/// Example: the term "seher" in "Şəhər mərkəzi, köhnə şəhər" is
+///   { doc: 7, positions: {0, 3} }
+struct Posting {
+    DocId doc = 0;
+
+    /// Word positions of the term in the document, ascending.
+    /// positions.size() is the term frequency (tf) that ranking needs.
+    std::vector<std::uint32_t> positions;
+
+    [[nodiscard]] std::size_t term_frequency() const { return positions.size(); }
+
+    bool operator==(const Posting&) const = default;
+};
+
+/// The core data structure of a search engine: for every term, the list of
+/// documents that contain it. Like the index at the back of a book:
+///
+///   "seher"  -> doc 0 (positions 0, 3), doc 2 (position 5)
+///   "park"   -> doc 0 (position 2)
+///
+/// A search looks a word up here instead of reading every document.
+///
+/// Invariants (what is always true, and what the methods rely on):
+///   - each term's posting list is sorted by doc id, one posting per doc;
+///   - each posting's positions are ascending;
+///   - a term with no postings is not stored at all.
+class InvertedIndex {
+public:
+    /// Tokenizes `text`, adds every word to the index and returns the new
+    /// document's id. Documents get ids in increasing order, which is what
+    /// keeps every posting list sorted without any sorting.
+    DocId add_document(std::string_view text);
+
+    /// Removes a document and all its postings. Returns false if the id is
+    /// unknown or already removed.
+    bool remove_document(DocId doc);
+
+    /// The posting list of one term, or an empty list if the term is unknown.
+    /// `term` must already be folded (see search::text::fold), e.g. "seher".
+    [[nodiscard]] const std::vector<Posting>& postings(std::string_view term) const;
+
+    /// Documents that contain EVERY word of the query (AND), ascending.
+    /// The query is tokenized and folded like documents are.
+    /// An empty query matches nothing.
+    [[nodiscard]] std::vector<DocId> match_all(std::string_view query) const;
+
+    /// Documents that contain AT LEAST ONE word of the query (OR), ascending.
+    [[nodiscard]] std::vector<DocId> match_any(std::string_view query) const;
+
+    /// Number of words in a document (0 for unknown/removed documents).
+    /// Ranking (BM25, step 3) uses it: a match in a short text counts more.
+    [[nodiscard]] std::uint32_t document_length(DocId doc) const;
+
+    /// Documents currently in the index.
+    [[nodiscard]] std::size_t document_count() const { return live_documents_; }
+
+    /// Distinct terms currently in the index (the vocabulary size).
+    [[nodiscard]] std::size_t term_count() const { return postings_.size(); }
+
+private:
+    /// What the index remembers about one document.
+    struct DocumentInfo {
+        std::uint32_t length = 0;          ///< number of words
+        std::vector<std::string> terms;    ///< its distinct terms, to remove it fast
+        bool alive = false;
+    };
+
+    /// Lets the map be searched with a std::string_view without first
+    /// copying it into a std::string ("heterogeneous lookup", C++20).
+    struct StringHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
+    };
+
+    /// The distinct folded terms of a query, in no particular order.
+    static std::vector<std::string> query_terms(std::string_view query);
+
+    std::unordered_map<std::string, std::vector<Posting>, StringHash, std::equal_to<>> postings_;
+    std::vector<DocumentInfo> documents_;  // indexed by DocId
+    std::size_t live_documents_ = 0;
+};
+
+}  // namespace search::index
