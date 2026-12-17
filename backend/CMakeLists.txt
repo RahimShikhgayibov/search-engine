@@ -73,6 +73,19 @@ target_include_directories(search_core PUBLIC include PRIVATE src)
 target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER PkgConfig::CURL PkgConfig::GUMBO nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
 target_compile_options(search_core PRIVATE ${SEARCH_WARNINGS})
 
+# ── HTTP API and the server program ──────────────────────────────────────────
+add_library(search_api
+    src/api/server.cpp
+    src/api/json.cpp
+)
+target_include_directories(search_api PUBLIC include PRIVATE src)
+target_link_libraries(search_api PUBLIC search_core PkgConfig::HTTPLIB nlohmann_json::nlohmann_json)
+target_compile_options(search_api PRIVATE ${SEARCH_WARNINGS})
+
+add_executable(search-server src/api/main.cpp)
+target_link_libraries(search-server PRIVATE search_api)
+target_compile_options(search-server PRIVATE ${SEARCH_WARNINGS})
+
 # ── Tests ───────────────────────────────────────────────────────────────────
 if(SEARCH_BUILD_TESTS)
     enable_testing()
@@ -90,8 +103,9 @@ if(SEARCH_BUILD_TESTS)
         tests/fuzzy/fuzzy_test.cpp
         tests/crawl/crawl_units_test.cpp
         tests/crawl/crawler_test.cpp
+        tests/api/api_test.cpp
     )
-    target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main PkgConfig::HTTPLIB)
+    target_link_libraries(search_core_tests PRIVATE search_core search_api GTest::gtest_main PkgConfig::HTTPLIB)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
 
     include(GoogleTest)

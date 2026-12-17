@@ -846,7 +846,10 @@ StoredFile Engine::document_file(const std::string& id) const {
     const char* type = doc.data.type == ingest::DocumentType::pdf        ? "application/pdf"
                        : doc.data.type == ingest::DocumentType::markdown ? "text/markdown; charset=utf-8"
                                                                          : "text/plain; charset=utf-8";
-    return StoredFile{.path = (state_->files_dir / doc.original).string(), .content_type = type};
+    const auto slash = doc.path.find_last_of('/');
+    return StoredFile{.path = (state_->files_dir / doc.original).string(),
+                      .content_type = type,
+                      .filename = slash == std::string::npos ? doc.path : doc.path.substr(slash + 1)};
 }
 
 }  // namespace search::engine

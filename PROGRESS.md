@@ -49,7 +49,7 @@ Each step builds on the previous one. The contract in
 | 8    | Closest vocabulary word for a query — **done**             | `didYouMean`                     |
 | 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo, in the same C++ process) — **done** | `/api/sources/website` |
 | 10   | Score explanation per result (part of step 5) — **done**   | "Show scoring" panel             |
-| 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) | Phase 7: switch off the mock     |
+| 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) — **done** | Phase 7: switch off the mock     |
 
 Later, optional: **RAG** ("ask a question" over your sources). The search
 engine is the retrieval half; an LLM writes the answer from the top results
@@ -188,6 +188,14 @@ and cites them.
 - **Tested against a real local website**: the crawler tests start a
   small cpp-httplib server, so the whole crawl (robots.txt, redirects,
   404s, non-HTML) runs for real without the internet.
+- **HTTP API** (step 11): `search_api` only translates HTTP <-> engine
+  calls; all decisions stay in the engine. `EngineError` carries the
+  status; any other exception becomes a bare 500. CORS headers on every
+  answer, OPTIONS preflight answered. The same server can also serve the
+  built frontend (`--web web/dist`), with `index.html` for the app's own
+  routes, so the whole product runs as one program.
+- **`search-server`** options: `--host` (127.0.0.1), `--port` (5000),
+  `--data` (./data), `--web`, `--cors` (*), or env `SEARCH_*`.
 - **The crawler is plugged in** (`CrawlFunction`), so engine tests use a
   fake one and need no network.
 - **CI**: GitHub Actions runs backend tests (ASan/UBSan build,
@@ -305,3 +313,11 @@ and cites them.
   the port (so its rules were ignored on non-default ports), host names
   were compared case-sensitively, and blocks produced extra blank lines.
 - 21 new tests (136 total).
+
+### 2026-12-17 · Backend step 11: HTTP API
+- `search::api::configure(server, engine, options)`: every endpoint of
+  the contract, JSON in the contract's shape, errors as `{error}`.
+- `search-server` program with clean shutdown on Ctrl+C.
+- API tests start a real server on a free port and call it like the
+  frontend (multipart uploads, PDFs, CORS, errors, app routes).
+- 10 new tests (146 total).
