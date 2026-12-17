@@ -1,0 +1,359 @@
+#include "search/engine/engine.hpp"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../support/pdf_fixture.hpp"
+
+namespace fs = std::filesystem;
+using namespace search::engine;
+
+namespace {
+
+/// A fresh, empty data folder per test, deleted afterwards.
+class TempDir {
+public:
+    TempDir() {
+        std::random_device rd;
+        path_ = fs::temp_directory_path() / ("search-engine-test-" + std::to_string(rd()) + std::to_string(rd()));
+        fs::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ignored;
+        fs::remove_all(path_, ignored);
+    }
+    [[nodiscard]] const fs::path& path() const { return path_; }
+
+private:
+    fs::path path_;
+};
+
+/// A crawler that "visits" fixed pages, so website tests need no network.
+CrawlFunction fake_crawler(std::vector<CrawledPage> pages) {
+    return [pages](const CrawlRequest& request, std::stop_token, const std::function<bool(CrawledPage)>& on_page) {
+        if (request.start_url.find("unreachable") != std::string::npos) {
+            throw std::runtime_error("Could not connect to the site.");
+        }
+        int sent = 0;
+        for (const CrawledPage& page : pages) {
+            if (sent == request.max_pages || !on_page(page)) return;
+            ++sent;
+        }
+    };
+}
+
+SearchRequest query(std::string q) {
+    SearchRequest request;
+    request.q = std::move(q);
+    return request;
+}
+
+struct EngineTest : ::testing::Test {
+    TempDir dir;
+    std::unique_ptr<Engine> engine = make_engine();
+
+    std::unique_ptr<Engine> make_engine() {
+        EngineOptions options;
+        options.data_dir = dir.path();
+        options.crawl = fake_crawler({
+            {.url = "https://docs.example.org/guide/", .title = "Guide", .text = "Welcome to the BM25 guide."},
+            {.url = "https://docs.example.org/guide/tries", .title = "Tries", .text = "A trie stores prefixes."},
+        });
+        return std::make_unique<Engine>(options);
+    }
+
+    Source upload_notes() {
+        return engine->add_upload("Course", SourceKind::files, "",
+                                  {
+                                      {.path = "notes.txt", .bytes = "Binary search halves the range."},
+                                      {.path = "Şəhər.md", .bytes = "# Şəhər\n\nBakı **gözəl** şəhərdir."},
+                                      {.path = "lecture.pdf", .bytes = search::testing::make_pdf({"Intro", "BM25 ranking explained"})},
+                                      {.path = "photo.png", .bytes = "not a document"},
+                                  });
+    }
+};
+
+}  // namespace
+
+// ── Uploading ────────────────────────────────────────────────────────────────
+
+TEST_F(EngineTest, AnUploadStartsIndexingAndBecomesReady) {
+    const Source added = upload_notes();
+    EXPECT_EQ(added.status, SourceStatus::indexing);
+    EXPECT_EQ(added.name, "Course");
+
+    engine->wait_idle();
+
+    const auto sources = engine->list_sources();
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].status, SourceStatus::ready);
+    EXPECT_EQ(sources[0].document_count, 3u);  // the .png was skipped
+}
+
+TEST_F(EngineTest, RejectsUploadsWithNothingUsable) {
+    try {
+        (void)engine->add_upload("x", SourceKind::files, "", {{.path = "a.png", .bytes = "x"}});
+        FAIL() << "expected an error";
+    } catch (const EngineError& e) {
+        EXPECT_EQ(e.status(), 400);
+    }
+}
+
+TEST_F(EngineTest, RejectsFilesOver20Megabytes) {
+    try {
+        (void)engine->add_upload("x", SourceKind::files, "", {{.path = "big.txt", .bytes = std::string(20 * 1024 * 1024 + 1, 'a')}});
+        FAIL() << "expected an error";
+    } catch (const EngineError& e) {
+        EXPECT_EQ(e.status(), 413);
+    }
+}
+
+TEST_F(EngineTest, ObsidianVaultsKeepNotesOnlyWithPathsInsideTheVault) {
+    const Source vault = engine->add_upload("", SourceKind::obsidian, "",
+                                            {
+                                                {.path = "Study/SQL/Lateral.md", .bytes = "A LATERAL join."},
+                                                {.path = "Study/.obsidian/workspace.md", .bytes = "internal"},
+                                                {.path = "Study/.trash/old.md", .bytes = "deleted note"},
+                                                {.path = "Study/diagram.png", .bytes = "image"},
+                                            });
+    EXPECT_EQ(vault.name, "Study");        // defaults to the folder name
+    EXPECT_EQ(vault.vault_name, "Study");
+    engine->wait_idle();
+
+    const auto response = engine->search(query("lateral"));
+    ASSERT_EQ(response.results.size(), 1u);
+    EXPECT_EQ(response.results[0].location.path, "SQL/Lateral.md");
+    EXPECT_EQ(response.results[0].source.vault_name, "Study");
+    EXPECT_TRUE(engine->search(query("internal")).results.empty());
+}
+
+// ── Searching ────────────────────────────────────────────────────────────────
+
+TEST_F(EngineTest, FindsDocumentsWithSnippetsHighlightsAndLocations) {
+    upload_notes();
+    engine->wait_idle();
+
+    const auto response = engine->search(query("bm25"));
+
+    ASSERT_EQ(response.total, 1u);
+    const SearchResult& result = response.results[0];
+    EXPECT_EQ(result.title, "lecture");
+    EXPECT_EQ(result.location.type, "pdf");
+    EXPECT_EQ(result.location.path, "lecture.pdf");
+    EXPECT_EQ(result.location.page, 2u);  // "BM25" is on page 2
+    EXPECT_NE(result.snippet.find("BM25 ranking explained"), std::string::npos);
+    EXPECT_EQ(result.source.name, "Course");
+    EXPECT_GT(result.score, 0.0);
+    EXPECT_FALSE(result.highlights.empty());
+}
+
+TEST_F(EngineTest, PlainSpellingFindsAzerbaijaniTextAndMarksTheOriginal) {
+    upload_notes();
+    engine->wait_idle();
+
+    const auto response = engine->search(query("seher"));
+
+    ASSERT_EQ(response.results.size(), 1u);
+    const SearchResult& result = response.results[0];
+    EXPECT_EQ(result.title, "Şəhər");
+    EXPECT_EQ(result.location.type, "markdown");
+    // The snippet has no Markdown left in it.
+    EXPECT_EQ(result.snippet.find('#'), std::string::npos);
+    EXPECT_EQ(result.snippet.find("**"), std::string::npos);
+    // The title "Şəhər" is highlighted as a whole: 5 UTF-16 units.
+    bool title_marked = false;
+    for (const auto& h : result.highlights) {
+        if (h.field == "title" && h.range == Range{.start = 0, .end = 5}) title_marked = true;
+    }
+    EXPECT_TRUE(title_marked);
+}
+
+TEST_F(EngineTest, ExplanationsAddUpToTheScore) {
+    upload_notes();
+    engine->wait_idle();
+    SearchRequest request = query("binary search range");
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    ASSERT_FALSE(response.results.empty());
+    for (const auto& result : response.results) {
+        double sum = 0.0;
+        for (const auto& factor : result.explanation) {
+            sum += factor.value;
+            EXPECT_TRUE(factor.label.starts_with("BM25: '"));
+            EXPECT_TRUE(factor.detail.starts_with("tf="));
+        }
+        EXPECT_NEAR(sum, result.score, 1e-9);
+    }
+    // Without explain=true there is no breakdown.
+    EXPECT_TRUE(engine->search(query("binary")).results[0].explanation.empty());
+}
+
+TEST_F(EngineTest, FiltersBySourceAndPaginates) {
+    upload_notes();
+    engine->add_upload("Other", SourceKind::files, "", {{.path = "a.txt", .bytes = "binary trees"}, {.path = "b.txt", .bytes = "binary heaps"}});
+    engine->wait_idle();
+    const std::string other_id = engine->list_sources()[0].id;  // newest first
+
+    EXPECT_EQ(engine->search(query("binary")).total, 3u);
+
+    SearchRequest only_other = query("binary");
+    only_other.source = other_id;
+    EXPECT_EQ(engine->search(only_other).total, 2u);
+
+    SearchRequest page2 = query("binary");
+    page2.page_size = 2;
+    page2.page = 2;
+    const auto second_page = engine->search(page2);
+    EXPECT_EQ(second_page.total, 3u);
+    EXPECT_EQ(second_page.results.size(), 1u);
+    EXPECT_EQ(second_page.page, 2u);
+}
+
+TEST_F(EngineTest, EmptyAndUnknownQueriesFindNothing) {
+    upload_notes();
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->search(query("")).total, 0u);
+    EXPECT_EQ(engine->search(query("!!!")).total, 0u);
+    EXPECT_EQ(engine->search(query("nonexistentword")).total, 0u);
+}
+
+// ── Documents ────────────────────────────────────────────────────────────────
+
+TEST_F(EngineTest, ShowsADocumentWithItsMatchesMarked) {
+    upload_notes();
+    engine->wait_idle();
+    const std::string id = engine->search(query("seher")).results[0].id;
+
+    const DocumentView view = engine->document(id, "seher");
+
+    EXPECT_EQ(view.content, "# Şəhər\n\nBakı **gözəl** şəhərdir.");  // Markdown as written
+    ASSERT_EQ(view.highlights.size(), 1u);
+    EXPECT_EQ(view.highlights[0], (Range{.start = 2, .end = 7}));  // "Şəhər" after "# "
+    EXPECT_FALSE(view.has_file);
+    EXPECT_THROW((void)engine->document("d999", ""), EngineError);
+}
+
+TEST_F(EngineTest, PdfsKeepTheirOriginalFile) {
+    upload_notes();
+    engine->wait_idle();
+    const std::string id = engine->search(query("bm25")).results[0].id;
+
+    EXPECT_TRUE(engine->document(id, "bm25").has_file);
+    const StoredFile file = engine->document_file(id);
+    EXPECT_EQ(file.content_type, "application/pdf");
+    EXPECT_TRUE(fs::exists(file.path));
+}
+
+// ── Changing sources ─────────────────────────────────────────────────────────
+
+TEST_F(EngineTest, RemovingASourceRemovesItsDocumentsAndFiles) {
+    const Source added = upload_notes();
+    engine->wait_idle();
+    const std::string pdf_id = engine->search(query("bm25")).results[0].id;
+    const std::string pdf_path = engine->document_file(pdf_id).path;
+
+    engine->remove(added.id);
+
+    EXPECT_TRUE(engine->list_sources().empty());
+    EXPECT_EQ(engine->search(query("binary")).total, 0u);
+    EXPECT_FALSE(fs::exists(pdf_path));
+    EXPECT_THROW(engine->remove(added.id), EngineError);
+}
+
+TEST_F(EngineTest, ReindexKeepsDocumentIds) {
+    const Source added = upload_notes();
+    engine->wait_idle();
+    const std::string before = engine->search(query("binary")).results[0].id;
+
+    const Source again = engine->reindex(added.id);
+    EXPECT_EQ(again.status, SourceStatus::indexing);
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->list_sources()[0].status, SourceStatus::ready);
+    EXPECT_EQ(engine->search(query("binary")).results[0].id, before);
+}
+
+TEST_F(EngineTest, EverythingSurvivesARestart) {
+    upload_notes();
+    engine->wait_idle();
+    const std::string id = engine->search(query("binary")).results[0].id;
+
+    engine.reset();             // stop the server...
+    engine = make_engine();     // ...and start it again on the same folder
+
+    const auto sources = engine->list_sources();
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].status, SourceStatus::ready);
+    EXPECT_EQ(sources[0].document_count, 3u);
+    EXPECT_EQ(engine->search(query("binary")).results[0].id, id);
+    // New ids continue after the old ones instead of starting over.
+    const Source next = engine->add_upload("n", SourceKind::files, "", {{.path = "n.txt", .bytes = "new"}});
+    EXPECT_NE(next.id, sources[0].id);
+    engine->wait_idle();
+}
+
+// ── Websites ─────────────────────────────────────────────────────────────────
+
+TEST_F(EngineTest, CrawlsAWebsiteInTheBackground) {
+    const Source site = engine->add_website("", "https://docs.example.org/guide/", 10);
+    EXPECT_EQ(site.name, "docs.example.org");
+    engine->wait_idle();
+
+    const auto sources = engine->list_sources();
+    EXPECT_EQ(sources[0].status, SourceStatus::ready);
+    EXPECT_EQ(sources[0].document_count, 2u);
+
+    const auto response = engine->search(query("trie"));
+    ASSERT_EQ(response.results.size(), 1u);
+    EXPECT_EQ(response.results[0].location.type, "web");
+    EXPECT_EQ(response.results[0].location.url, "https://docs.example.org/guide/tries");
+}
+
+TEST_F(EngineTest, RespectsTheWebsitePageLimit) {
+    engine->add_website("", "https://docs.example.org/guide/", 1);
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->list_sources()[0].document_count, 1u);
+}
+
+TEST_F(EngineTest, AFailedCrawlSaysWhy) {
+    engine->add_website("", "https://unreachable.example.org/", 5);
+    engine->wait_idle();
+
+    const auto sources = engine->list_sources();
+    EXPECT_EQ(sources[0].status, SourceStatus::failed);
+    EXPECT_EQ(sources[0].error, "Could not connect to the site.");
+}
+
+TEST_F(EngineTest, RejectsBadWebsites) {
+    for (const auto& [url, pages] : std::vector<std::pair<std::string, int>>{
+             {"ftp://files.example.org/", 10}, {"not a url", 10}, {"https://", 10}, {"https://ok.example.org/", 0},
+             {"https://ok.example.org/", 501}}) {
+        try {
+            (void)engine->add_website("", url, pages);
+            FAIL() << "expected an error for " << url;
+        } catch (const EngineError& e) {
+            EXPECT_EQ(e.status(), 400) << url;
+        }
+    }
+}
+
+TEST(EngineWithoutCrawler, WebsitesAreNotAvailable) {
+    TempDir dir;
+    Engine engine(EngineOptions{.data_dir = dir.path(), .crawl = {}, .bm25 = {}});
+
+    try {
+        (void)engine.add_website("", "https://example.org/", 5);
+        FAIL() << "expected an error";
+    } catch (const EngineError& e) {
+        EXPECT_EQ(e.status(), 501);
+    }
+}

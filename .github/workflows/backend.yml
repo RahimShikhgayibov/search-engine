@@ -18,10 +18,18 @@ jobs:
           - name: sanitizers
             build_type: Debug
             sanitize: 'ON'
+            tsan: 'OFF'
+          # ThreadSanitizer: data races between the HTTP threads and the
+          # background indexing thread make the tests fail.
+          - name: threads
+            build_type: Debug
+            sanitize: 'OFF'
+            tsan: 'ON'
           # The optimized build, as it will run for real.
           - name: release
             build_type: Release
             sanitize: 'OFF'
+            tsan: 'OFF'
     name: ${{ matrix.name }}
     defaults:
       run:
@@ -31,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ cmake pkg-config libutf8proc-dev libgtest-dev libpoppler-cpp-dev nlohmann-json3-dev libcpp-httplib-dev libcurl4-openssl-dev libgumbo-dev
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DSEARCH_SANITIZE=${{ matrix.sanitize }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DSEARCH_SANITIZE=${{ matrix.sanitize }} -DSEARCH_TSAN=${{ matrix.tsan }}
       - name: Build
         run: cmake --build build -j
       - name: Test

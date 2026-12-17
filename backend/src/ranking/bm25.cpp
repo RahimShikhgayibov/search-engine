@@ -47,6 +47,14 @@ double Bm25Ranker::idf(std::string_view term) const {
 }
 
 std::vector<ScoredDocument> Bm25Ranker::rank(std::string_view query, std::size_t limit) const {
+    std::vector<QueryTerm> terms;
+    for (std::string& term : query_terms(query)) {
+        terms.push_back(QueryTerm{.term = std::move(term), .weight = 1.0, .label = {}});
+    }
+    return rank_terms(terms, limit);
+}
+
+std::vector<ScoredDocument> Bm25Ranker::rank_terms(const std::vector<QueryTerm>& terms, std::size_t limit) const {
     const double average_length = index_.average_document_length();
     if (average_length == 0.0 || limit == 0) {
         return {};
@@ -56,7 +64,8 @@ std::vector<ScoredDocument> Bm25Ranker::rank(std::string_view query, std::size_t
     // part to every document on it. The map collects scores per document.
     std::unordered_map<index::DocId, ScoredDocument> scores;
 
-    for (const std::string& term : query_terms(query)) {
+    for (const QueryTerm& query_term : terms) {
+        const std::string& term = query_term.term;
         const auto& postings = index_.postings(term);
         if (postings.empty()) {
             continue;  // unknown word: adds nothing
@@ -70,15 +79,18 @@ std::vector<ScoredDocument> Bm25Ranker::rank(std::string_view query, std::size_t
             // 1 when the document has average length, < 1 when shorter
             // (match counts more), > 1 when longer (counts less).
             const double length_norm = 1.0 - params_.b + params_.b * (length / average_length);
-            const double value = term_idf * (tf * (params_.k1 + 1.0)) / (tf + params_.k1 * length_norm);
+            const double value =
+                query_term.weight * term_idf * (tf * (params_.k1 + 1.0)) / (tf + params_.k1 * length_norm);
 
             ScoredDocument& scored = scores[posting.doc];
             scored.doc = posting.doc;
             scored.score += value;
             scored.contributions.push_back(TermContribution{
                 .term = term,
+                .label = query_term.label.empty() ? term : query_term.label,
                 .tf = static_cast<std::uint32_t>(posting.term_frequency()),
                 .idf = term_idf,
+                .weight = query_term.weight,
                 .value = value,
             });
         }

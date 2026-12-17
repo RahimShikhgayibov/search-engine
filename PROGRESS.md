@@ -43,12 +43,12 @@ Each step builds on the previous one. The contract in
 | 2    | Inverted index: word -> documents (+ positions), AND/OR matching — **done** | `/api/search`, `highlights`      |
 | 3    | Ranking: BM25 (TF-IDF's successor), per-term score breakdown — **done** | `score`, sort order, `explanation` |
 | 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) — **done** | `/api/sources/upload` |
-| 5    | Background indexing + sources storage (status, counts)     | Sources page, polling            |
+| 5    | Engine: sources, storage on disk, background indexing, results with snippets/highlights/explanations — **done** | Sources page, polling, search results, viewer |
 | 6    | Fuzzy matching: Levenshtein distance                       | typo-tolerant search             |
 | 7    | Trie over the vocabulary                                   | `/api/suggest`                   |
 | 8    | Closest vocabulary word for a query                        | `didYouMean`                     |
 | 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo; maybe a separate service, decided then) | `/api/sources/website` |
-| 10   | Score explanation per result                               | "Show scoring" panel             |
+| 10   | Score explanation per result (part of step 5) — **done**   | "Show scoring" panel             |
 | 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) | Phase 7: switch off the mock     |
 
 Later, optional: **RAG** ("ask a question" over your sources). The search
@@ -145,8 +145,26 @@ and cites them.
   brackets removed). PDFs: Poppler, one text with page start offsets so a
   match can say "page 4". All text is sanitized to valid UTF-8 (broken
   bytes -> U+FFFD, CRLF -> LF, BOM dropped), because JSON requires it.
-- **CI**: GitHub Actions runs backend tests (sanitizer build + release
-  build) and web tests/lint/build on every PR.
+- **Engine** (step 5): one `Engine` object owns sources, documents, the
+  index and storage. Thread safety with a `shared_mutex` (many searches
+  at once, one writer). Slow work (reading files, crawling) runs on one
+  background thread (`Worker`), outside the lock; a per-source
+  "generation" number lets an outdated job (source deleted or re-indexed
+  meanwhile) throw its result away. Only `ready` sources are searched.
+- **Storage**: `data_dir/state.json` (sources, id counters),
+  `data_dir/sources/<id>.json` (documents), `data_dir/files/` (original
+  uploads, needed for Re-index and for opening PDFs). Written atomically
+  (temp file + rename). The index is rebuilt from these on start; a
+  source caught mid-indexing by a restart becomes `failed` ("use
+  Re-index").
+- **Indexed text** = title + plain text, so title words are found too.
+- **Snippets and highlights** are built from the final snippet string, and
+  byte offsets are converted to UTF-16 there, so they always line up with
+  what the frontend shows.
+- **The crawler is plugged in** (`CrawlFunction`), so engine tests use a
+  fake one and need no network.
+- **CI**: GitHub Actions runs backend tests (ASan/UBSan build,
+  ThreadSanitizer build, release build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
   `serch`, `seher` return "Did you mean?"; a website URL containing `fail`
   ends in the `failed` state.
@@ -233,3 +251,12 @@ and cites them.
   Poppler with page offsets.
 - `search::text::sanitize_utf8`, `utf16_length`, `align_to_char_start`.
 - 21 new tests (67 total); PDFs are generated in memory by a test helper.
+
+### 2026-12-17 · Backend step 5: engine
+- `search::engine::Engine`: add_upload / add_website / reindex / remove /
+  list_sources / search / document / document_file, with `EngineError`
+  carrying the HTTP status (400, 404, 413, 501).
+- Ranker takes weighted terms (`QueryTerm`) for the coming fuzzy search.
+- AddressSanitizer caught a use-after-free while loading saved documents
+  (looping over a temporary JSON object); fixed, with a comment.
+- ThreadSanitizer added to CI. 28 new tests (95 total).
