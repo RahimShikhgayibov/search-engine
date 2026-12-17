@@ -66,7 +66,7 @@ when CI is green.
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Done    |
 | 2     | Obsidian live sync: watch a local folder with `inotify`         | Done    |
-| 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | In progress |
+| 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Done    |
 
 ## What could come next
 
@@ -468,4 +468,27 @@ when CI is green.
   and words with Azerbaijani letters -> none (Azerbaijani stemmer next).
 - Snowball conflates some pairs by design (range/rang -> "rang"); an old
   test used that pair as "a typo" and now uses binary/binry.
+
+### 2026-12-17 · Stage 3, part 2: Azerbaijani stemming
+- `stem_azerbaijani` (folded input): endings removed right to left, one per
+  slot, in the order Azerbaijani builds nouns: "is" (-dır) -> case
+  (-da, -dan, -dakı, -nın, -ın, -a, -ya, -nı) -> possessive (-ımız, -sı,
+  -ım, -ı...) -> plural (-lar). Each ending: letters that must stay, what
+  may come before it (vowel / consonant), sure or unsure.
+- Unsure endings (could be part of the word, or folding made two readings
+  look the same: Azərbaycan+ın vs ...ca+nın) keep EVERY reading; queries do
+  the same, so forms of one word always share a stem. A word's stems are
+  merged into one "any form" term, so it counts once.
+- Kept whole: a list of lookalikes (meydan, qayda, ifadə, müdir, dəniz,
+  pronouns like onda/onlar) and the user's examples (alma, gəlin, ana...).
+- Language: words with ə ı ğ ş ç ö ü -> Azerbaijani stems; plain a-z words
+  in an Azerbaijani text (>= 1 word in 10 with those letters) -> both;
+  English text -> English only ("garden" is not gar + -dən). Query words
+  without those letters get both, so "seherler" finds "şəhərlərdə".
+- Test set found real mistakes before merge: qanun -> "qa" (genitive after
+  a vowel left 2 letters), gəlində -> "geli" (-ndə swallowed gəlin+də),
+  Azərbaycanın -> "azerbayca", siyasi -> "siya" (folding lookalikes).
+- Known limits: short roots meet only through clear endings (ev/evlər yes,
+  ev/evin no); unsure endings add extra stems (more index, a little noise);
+  no verb forms, no derivation (-lıq, -çı).
 

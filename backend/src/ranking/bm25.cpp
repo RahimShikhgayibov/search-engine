@@ -51,7 +51,7 @@ double Bm25Ranker::idf_for(std::size_t document_frequency) const {
 std::vector<ScoredDocument> Bm25Ranker::rank(std::string_view query, std::size_t limit) const {
     std::vector<QueryTerm> terms;
     for (std::string& term : query_terms(query)) {
-        terms.push_back(QueryTerm{.term = std::move(term), .weight = 1.0, .label = {}, .stem = false});
+        terms.push_back(QueryTerm{.term = std::move(term), .weight = 1.0, .label = {}, .stem = false, .stems = {}});
     }
     return rank_terms(terms, limit);
 }
@@ -68,7 +68,9 @@ std::vector<ScoredDocument> Bm25Ranker::rank_terms(const std::vector<QueryTerm>&
 
     for (const QueryTerm& query_term : terms) {
         const std::string& term = query_term.term;
-        const auto& postings = query_term.stem ? index_.stem_postings(term) : index_.postings(term);
+        std::vector<index::Posting> merged;  // only filled for stems
+        if (query_term.stem) merged = index_.stem_postings(query_term.stems.empty() ? std::vector{term} : query_term.stems);
+        const auto& postings = query_term.stem ? merged : index_.postings(term);
         if (postings.empty()) {
             continue;  // unknown word: adds nothing
         }

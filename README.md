@@ -53,9 +53,10 @@ options go through the script: `./scripts/run-local.sh --poll-interval 1`.
   re-index / re-crawl, delete
 - **Live folders**: a vault or folder read in place and kept in sync as you
   edit (inotify, or polling on WSL2's Windows drives)
-- **Forms of a word** (stemming): `indexing` also finds `indexes`; the
-  English stemmer is Snowball/Porter2, checked against its official 42,649
-  test words
+- **Forms of a word** (stemming): `indexing` also finds `indexes`
+  (Snowball/Porter2, checked against its official 42,649 test words), and
+  `şəhər` finds `şəhərdə`, `şəhərlər`, `şəhərdir` (a careful Azerbaijani
+  stemmer with its own test set; `alma`, `gəlin` stay whole)
 - **Phrase search** (`"binary search"`), titles count extra, a swap of two
   letters is one typo, and scanned PDFs are reported instead of silently
   "Ready"

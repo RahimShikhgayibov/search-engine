@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "search/text/token.hpp"
+
 namespace search::index {
 
 /// Internal number of a document inside the index: 0, 1, 2, ...
@@ -64,6 +66,10 @@ public:
     /// the end of the title and go on in the body.
     DocId add_document(std::string_view title, std::string_view body);
 
+    /// Does the document look Azerbaijani? Its plain a-z words then get
+    /// Azerbaijani stems as well as English ones (text::word_stems).
+    [[nodiscard]] bool is_azerbaijani(DocId doc) const;
+
     /// Number of title words of a document (0 if none, unknown or removed).
     /// A posting's term is in the title when positions.front() < this.
     [[nodiscard]] std::uint32_t title_length(DocId doc) const;
@@ -82,6 +88,12 @@ public:
     /// words themselves, so phrases, typo tolerance and autocomplete still
     /// work on exact words only. See search::text::word_stems.
     [[nodiscard]] const std::vector<Posting>& stem_postings(std::string_view stem) const;
+
+    /// The postings of SEVERAL stems merged into one list, as if they were
+    /// one stem: per document, every position of any of them, once. Used
+    /// when a word has more than one possible stem (Azerbaijani "nəfəsi":
+    /// nəfəs or nəfə), so that the word still counts once.
+    [[nodiscard]] std::vector<Posting> stem_postings(const std::vector<std::string>& stems) const;
 
     /// Documents that contain EVERY word of the query (AND), ascending.
     /// The query is tokenized and folded like documents are.
@@ -138,6 +150,7 @@ private:
         std::uint32_t title_length = 0;    ///< of which in the title
         std::vector<std::string> terms;    ///< its distinct terms, to remove it fast
         std::vector<std::string> stems;    ///< its distinct stems, same reason
+        bool azerbaijani = false;          ///< looks Azerbaijani (text::looks_azerbaijani)
         bool alive = false;
     };
 
@@ -150,7 +163,8 @@ private:
 
     /// Adds the words of one part (title or body), starting at word number
     /// `first_position`.
-    void add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position);
+    void add_tokens(DocId doc, DocumentInfo& info, std::string_view text, const std::vector<text::Token>& tokens,
+                    std::uint32_t first_position);
 
     /// Adds one occurrence of `key` at `position` to `lists` (the word
     /// lists or the stem lists). Returns true if it is the document's first.

@@ -55,6 +55,7 @@ add_library(search_core
     src/text/tokenizer.cpp
     src/text/unicode.cpp
     src/text/english_stemmer.cpp
+    src/text/azerbaijani_stemmer.cpp
     src/text/stemming.cpp
     src/ingest/document.cpp
     src/ingest/markdown.cpp
@@ -102,6 +103,7 @@ if(SEARCH_BUILD_TESTS)
         tests/text/unicode_test.cpp
         tests/text/english_stemmer_test.cpp
         tests/text/stemming_test.cpp
+        tests/text/azerbaijani_stemmer_test.cpp
         tests/ingest/ingest_test.cpp
         tests/index/inverted_index_test.cpp
         tests/ranking/bm25_test.cpp
