@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ cmake pkg-config libutf8proc-dev libgtest-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ cmake pkg-config libutf8proc-dev libgtest-dev libpoppler-cpp-dev nlohmann-json3-dev libcpp-httplib-dev libcurl4-openssl-dev libgumbo-dev
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DSEARCH_SANITIZE=${{ matrix.sanitize }}
       - name: Build
