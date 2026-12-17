@@ -1,0 +1,129 @@
+#include "search/fuzzy/levenshtein.hpp"
+#include "search/fuzzy/vocabulary.hpp"
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+using namespace search::fuzzy;
+
+// ── Levenshtein ──────────────────────────────────────────────────────────────
+
+TEST(Levenshtein, ClassicExamples) {
+    EXPECT_EQ(levenshtein(std::string_view("kitten"), std::string_view("sitting")), 3u);
+    EXPECT_EQ(levenshtein(std::string_view("fuzy"), std::string_view("fuzzy")), 1u);     // insert
+    EXPECT_EQ(levenshtein(std::string_view("search"), std::string_view("serch")), 1u);   // delete
+    EXPECT_EQ(levenshtein(std::string_view("index"), std::string_view("indez")), 1u);    // replace
+    EXPECT_EQ(levenshtein(std::string_view("same"), std::string_view("same")), 0u);
+    EXPECT_EQ(levenshtein(std::string_view(""), std::string_view("abc")), 3u);
+    EXPECT_EQ(levenshtein(std::string_view("abc"), std::string_view("")), 3u);
+}
+
+TEST(Levenshtein, CountsLettersNotBytes) {
+    // "ş" is 2 bytes but one letter: replacing it with "s" is one edit.
+    EXPECT_EQ(levenshtein(std::string_view("şəhər"), std::string_view("seher")), 3u);  // ş, ə, ə
+    EXPECT_EQ(levenshtein(std::string_view("ş"), std::string_view("s")), 1u);
+}
+
+TEST(Levenshtein, IsSymmetric) {
+    EXPECT_EQ(levenshtein(std::string_view("flaw"), std::string_view("lawn")),
+              levenshtein(std::string_view("lawn"), std::string_view("flaw")));
+}
+
+TEST(Levenshtein, TyposAllowedGrowWithLength) {
+    EXPECT_EQ(max_typos_for_length(2), 0u);
+    EXPECT_EQ(max_typos_for_length(3), 1u);
+    EXPECT_EQ(max_typos_for_length(5), 1u);
+    EXPECT_EQ(max_typos_for_length(6), 2u);
+    EXPECT_EQ(max_typos_for_length(20), 2u);
+}
+
+// ── Vocabulary trie ──────────────────────────────────────────────────────────
+
+namespace {
+
+Vocabulary sample() {
+    Vocabulary v;
+    v.add("fuzzy", 5);
+    v.add("function", 9);
+    v.add("fun", 2);
+    v.add("search", 7);
+    v.add("seher", 3);
+    v.add("serch", 1);  // a typo that also exists somewhere
+    return v;
+}
+
+std::vector<std::string> terms(const std::vector<Vocabulary::Entry>& entries) {
+    std::vector<std::string> out;
+    for (const auto& e : entries) out.push_back(e.term);
+    return out;
+}
+
+}  // namespace
+
+TEST(Vocabulary, KnowsItsWords) {
+    const Vocabulary v = sample();
+    EXPECT_EQ(v.size(), 6u);
+    EXPECT_TRUE(v.contains("fun"));
+    EXPECT_FALSE(v.contains("fu"));      // a prefix, not a word
+    EXPECT_FALSE(v.contains("funny"));
+}
+
+TEST(Vocabulary, AddingTheSameWordTwiceUpdatesIt) {
+    Vocabulary v;
+    v.add("word", 1);
+    v.add("word", 4);
+    EXPECT_EQ(v.size(), 1u);
+    EXPECT_EQ(v.complete("wo", 5)[0].document_frequency, 4u);
+}
+
+TEST(Vocabulary, CompletesMostFrequentFirst) {
+    const Vocabulary v = sample();
+    EXPECT_EQ(terms(v.complete("fu", 10)), (std::vector<std::string>{"function", "fuzzy", "fun"}));
+    EXPECT_EQ(terms(v.complete("fu", 2)), (std::vector<std::string>{"function", "fuzzy"}));
+    EXPECT_EQ(terms(v.complete("fun", 10)), (std::vector<std::string>{"function", "fun"}));
+    EXPECT_TRUE(v.complete("xyz", 10).empty());
+    EXPECT_EQ(v.complete("", 10).size(), 6u);  // empty prefix: everything
+}
+
+TEST(Vocabulary, FindsWordsWithinSomeEdits) {
+    const Vocabulary v = sample();
+
+    // "fuzy": 1 edit from "fuzzy"; "fun" is 2 edits away.
+    EXPECT_EQ(terms(v.within("fuzy", 1, 10)), (std::vector<std::string>{"fuzzy"}));
+    EXPECT_EQ(terms(v.within("fuzy", 2, 10)), (std::vector<std::string>{"fuzzy", "fun"}));
+
+    // Exact word: distance 0 comes first.
+    const auto exact = v.within("search", 1, 10);
+    ASSERT_FALSE(exact.empty());
+    EXPECT_EQ(exact[0].term, "search");
+    EXPECT_EQ(exact[0].distance, 0u);
+}
+
+TEST(Vocabulary, CloserWinsThenMoreFrequent) {
+    const Vocabulary v = sample();
+    // "seach": "search" (1 edit, df 7) and "serch" (2 edits)...
+    const auto found = v.within("seach", 2, 10);
+    ASSERT_GE(found.size(), 2u);
+    EXPECT_EQ(found[0].term, "search");
+    EXPECT_EQ(found[0].distance, 1u);
+}
+
+TEST(Vocabulary, AgreesWithPlainLevenshtein) {
+    // The trie search must find exactly what comparing every word would find.
+    const Vocabulary v = sample();
+    const std::vector<std::string> all{"fuzzy", "function", "fun", "search", "seher", "serch"};
+    for (const std::string query : {"fuzzi", "srch", "funtion", "sea", "x", "seher"}) {
+        for (std::size_t max = 0; max <= 2; ++max) {
+            std::vector<std::string> expected;
+            for (const auto& word : all) {
+                if (levenshtein(std::string_view(query), std::string_view(word)) <= max) expected.push_back(word);
+            }
+            auto got = terms(v.within(query, max, 100));
+            std::sort(expected.begin(), expected.end());
+            std::sort(got.begin(), got.end());
+            EXPECT_EQ(got, expected) << query << " within " << max;
+        }
+    }
+}

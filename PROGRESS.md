@@ -44,9 +44,9 @@ Each step builds on the previous one. The contract in
 | 3    | Ranking: BM25 (TF-IDF's successor), per-term score breakdown — **done** | `score`, sort order, `explanation` |
 | 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) — **done** | `/api/sources/upload` |
 | 5    | Engine: sources, storage on disk, background indexing, results with snippets/highlights/explanations — **done** | Sources page, polling, search results, viewer |
-| 6    | Fuzzy matching: Levenshtein distance                       | typo-tolerant search             |
-| 7    | Trie over the vocabulary                                   | `/api/suggest`                   |
-| 8    | Closest vocabulary word for a query                        | `didYouMean`                     |
+| 6    | Fuzzy matching: Levenshtein distance over the trie — **done** | typo-tolerant search             |
+| 7    | Trie over the vocabulary — **done**                        | `/api/suggest`                   |
+| 8    | Closest vocabulary word for a query — **done**             | `didYouMean`                     |
 | 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo; maybe a separate service, decided then) | `/api/sources/website` |
 | 10   | Score explanation per result (part of step 5) — **done**   | "Show scoring" panel             |
 | 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) | Phase 7: switch off the mock     |
@@ -161,6 +161,21 @@ and cites them.
 - **Snippets and highlights** are built from the final snippet string, and
   byte offsets are converted to UTF-16 there, so they always line up with
   what the frontend shows.
+- **Typo tolerance** (steps 6–8): words that appear nowhere are replaced
+  by up to 3 known words within N edits (N by length, like
+  Elasticsearch AUTO: 1–2 letters 0, 3–5 letters 1, longer 2), scored
+  with weight 1/(1+edits) so exact matches always win. Known words are
+  never "corrected". Search over the vocabulary trie shares one DP row
+  per trie node and skips branches whose best value already exceeds N.
+  Plain Levenshtein: a swap of two letters costs 2 (Damerau would make
+  it 1; possible upgrade).
+- **Vocabulary trie** is rebuilt lazily: only when a search or suggestion
+  needs it and the index has changed (an `index_version` counter).
+- **Display forms**: the index remembers how each term was first written
+  (lowercased, not folded), so suggestions and "Did you mean" show
+  `şəhər`, not `seher`.
+- **Suggestions** complete only the last word, most common words first,
+  and return the whole query (`binary se` -> `binary search`).
 - **The crawler is plugged in** (`CrawlFunction`), so engine tests use a
   fake one and need no network.
 - **CI**: GitHub Actions runs backend tests (ASan/UBSan build,
@@ -260,3 +275,12 @@ and cites them.
 - AddressSanitizer caught a use-after-free while loading saved documents
   (looping over a temporary JSON object); fixed, with a comment.
 - ThreadSanitizer added to CI. 28 new tests (95 total).
+
+### 2026-12-17 · Backend steps 6–8: typo tolerance
+- `search::fuzzy::levenshtein`, `max_typos_for_length`, `Vocabulary`
+  (trie: `complete`, `within`).
+- Engine: fuzzy expansion in search and in the viewer's highlights,
+  `didYouMean`, `suggest(prefix, limit)`.
+- Index: `for_each_term`, `display_form`.
+- 20 new tests (115 total), including a check that the trie search finds
+  exactly what brute-force Levenshtein finds.

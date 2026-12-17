@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "search/text/tokenizer.hpp"
+#include "search/text/unicode.hpp"
 
 namespace search::index {
 
@@ -72,6 +73,10 @@ DocId InvertedIndex::add_document(std::string_view text) {
         // This document has the newest (largest) id, so if it already has a
         // posting for this term, it is the LAST one in the list. Checking
         // the back is enough: no search, and the list stays sorted.
+        if (list.empty()) {
+            // A brand-new word: remember how it was written, for display.
+            display_forms_.try_emplace(token.term, text::lowercase(text.substr(token.start, token.length)));
+        }
         if (list.empty() || list.back().doc != doc) {
             list.push_back(Posting{.doc = doc, .positions = {}});
             info.terms.push_back(token.term);  // first time we see this term here
@@ -103,6 +108,7 @@ bool InvertedIndex::remove_document(DocId doc) {
             list.erase(it);  // erase keeps the remaining list sorted
         }
         if (list.empty()) {
+            display_forms_.erase(term);
             postings_.erase(entry);  // invariant: no empty posting lists
         }
     }
@@ -172,6 +178,17 @@ std::vector<DocId> InvertedIndex::match_any(std::string_view query) const {
         result = std::move(merged);
     }
     return result;
+}
+
+void InvertedIndex::for_each_term(const std::function<void(std::string_view, std::size_t)>& visit) const {
+    for (const auto& [term, list] : postings_) {
+        visit(term, list.size());
+    }
+}
+
+std::string_view InvertedIndex::display_form(std::string_view term) const {
+    const auto it = display_forms_.find(term);
+    return it == display_forms_.end() ? std::string_view{} : std::string_view(it->second);
 }
 
 double InvertedIndex::average_document_length() const {

@@ -24,4 +24,15 @@ namespace search::text {
 /// so cutting a string there never splits a character in half.
 [[nodiscard]] std::size_t align_to_char_start(std::string_view utf8, std::size_t offset);
 
+/// The Unicode code points of a valid UTF-8 string ("şə" -> {U+015F, U+0259}).
+/// Edit distance counts letters, not bytes, so it works on these.
+[[nodiscard]] std::u32string to_code_points(std::string_view utf8);
+
+/// The UTF-8 encoding of code points (the reverse of to_code_points).
+[[nodiscard]] std::string from_code_points(std::u32string_view code_points);
+
+/// Lowercase without folding: "Şəhər" -> "şəhər". Used to show words the
+/// way people write them (suggestions, "Did you mean?").
+[[nodiscard]] std::string lowercase(std::string_view utf8);
+
 }  // namespace search::text

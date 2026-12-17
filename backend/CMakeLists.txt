@@ -56,6 +56,8 @@ add_library(search_core
     src/ranking/bm25.cpp
     src/engine/engine.cpp
     src/engine/highlighting.cpp
+    src/fuzzy/levenshtein.cpp
+    src/fuzzy/vocabulary.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
 target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
@@ -75,6 +77,7 @@ if(SEARCH_BUILD_TESTS)
         tests/ranking/bm25_test.cpp
         tests/engine/highlighting_test.cpp
         tests/engine/engine_test.cpp
+        tests/fuzzy/fuzzy_test.cpp
     )
     target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
