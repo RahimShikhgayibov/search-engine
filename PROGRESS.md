@@ -66,7 +66,7 @@ when CI is green.
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Done    |
 | 2     | Obsidian live sync: watch a local folder with `inotify`         | Done    |
-| 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
+| 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | In progress |
 
 ## What could come next
 
@@ -450,4 +450,22 @@ when CI is green.
 - The sources list refreshes every 5 s while a live folder exists, and
   `syncedAt` is part of its fingerprint, so open search results refresh by
   themselves after an edit (seen in the browser: ~4 s, no reload).
+
+### 2026-12-17 · Stage 3, part 1: English stemming
+- `stem_english`: the Snowball English (Porter2) algorithm written from
+  `algorithms/english.sbl`; all 42,649 words of the official test list
+  (`tests/data/snowball-english.tsv`, BSD) give the official stem.
+- The index keeps exact words AND, separately, stems (`stem_postings`,
+  same positions; stems add no document length). Phrases, typo tolerance,
+  autocomplete and did-you-mean still use exact words only.
+- Query: each word outside quotes is also looked up by stem at weight 0.7
+  ("indexing (any form)"), so the typed form ranks first. Skipped when the
+  stem has no other forms (no double counting). A word found only in another
+  form is not a typo.
+- Highlights (`Marks`) mark every matching form as written; stored text
+  is never changed.
+- `word_stems` decides per word: a-z words -> English stem; digits/codes
+  and words with Azerbaijani letters -> none (Azerbaijani stemmer next).
+- Snowball conflates some pairs by design (range/rang -> "rang"); an old
+  test used that pair as "a typo" and now uses binary/binry.
 

@@ -283,6 +283,82 @@ TEST_F(EngineTest, ThePhraseIsWhatTheSnippetShows) {
         << response.results[0].snippet;
 }
 
+// ── Other forms of a word (stems) ───────────────────────────────────────────
+
+TEST_F(EngineTest, OtherFormsOfAWordAreFoundButTheTypedFormComesFirst) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "exact.txt", .bytes = "Notes on indexing a large collection."},
+                        {.path = "plural.txt", .bytes = "Notes on indexes of a large collection."},
+                        {.path = "other.txt", .bytes = "Notes on trees of a large collection."}});
+    engine->wait_idle();
+    SearchRequest request = query("indexing");
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    ASSERT_EQ(response.total, 2u);
+    EXPECT_EQ(response.results[0].title, "exact");   // the typed form: word + stem
+    EXPECT_EQ(response.results[1].title, "plural");  // another form: stem only
+    EXPECT_FALSE(response.did_you_mean.has_value());
+    const auto& explanation = response.results[1].explanation;
+    ASSERT_EQ(explanation.size(), 1u);
+    EXPECT_EQ(explanation[0].label, "BM25: 'indexing (any form)'");
+    EXPECT_TRUE(explanation[0].detail.ends_with("weight=0.70")) << explanation[0].detail;
+}
+
+TEST_F(EngineTest, HighlightsMarkTheFormsAsWritten) {
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "a.txt", .bytes = "Indexes, INDEXED and indexing."}});
+    engine->wait_idle();
+
+    const auto result = engine->search(query("index")).results.at(0);
+
+    // All three forms are marked, each exactly as it is written.
+    std::vector<std::string> marked;
+    for (const auto& h : result.highlights) {
+        if (h.field == "snippet") marked.push_back(result.snippet.substr(h.range.start, h.range.end - h.range.start));
+    }
+    EXPECT_EQ(marked, (std::vector<std::string>{"Indexes", "INDEXED", "indexing"}));
+    // The stored text is unchanged.
+    EXPECT_EQ(engine->document(result.id, "index").content, "Indexes, INDEXED and indexing.");
+}
+
+TEST_F(EngineTest, AFormThatIsNotInTheTextIsNotATypo) {
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "a.txt", .bytes = "We index the notes."}});
+    engine->wait_idle();
+
+    const auto response = engine->search(query("indexing"));
+
+    EXPECT_EQ(response.total, 1u);
+    EXPECT_FALSE(response.did_you_mean.has_value());  // not "Did you mean index?"
+}
+
+TEST_F(EngineTest, PhrasesStayExact) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "binary searches"}, {.path = "b.txt", .bytes = "binary search"}});
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->search(query("binary search")).total, 2u);    // forms count without quotes
+    EXPECT_EQ(engine->search(query("\"binary search\"")).total, 1u);  // quotes mean exactly this
+}
+
+TEST_F(EngineTest, AutocompleteOffersRealWordsNotStems) {
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "a.txt", .bytes = "studies studying"}});
+    engine->wait_idle();
+
+    // The stem "studi" is not a word anyone would want suggested.
+    EXPECT_EQ(engine->suggest("stud", 5), (std::vector<std::string>{"studies", "studying"}));
+}
+
+TEST_F(EngineTest, WordsWithAzerbaijaniLettersAreNotStemmedAsEnglish) {
+    // "şəhərdə" would lose its ending to nothing sensible in English; the
+    // Azerbaijani stemmer comes in the next step.
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "Şəhərdə yaşayıram."}, {.path = "b.txt", .bytes = "Şəhər böyükdür."}});
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->search(query("şəhər")).total, 1u);
+}
+
 TEST_F(EngineTest, FiltersBySourceAndPaginates) {
     upload_notes();
     engine->add_upload("Other", SourceKind::files, "", {{.path = "a.txt", .bytes = "binary trees"}, {.path = "b.txt", .bytes = "binary heaps"}});
@@ -581,14 +657,16 @@ TEST_F(EngineTest, ExactWordsGiveNoDidYouMean) {
 
 TEST_F(EngineTest, ExactMatchesBeatTypoMatches) {
     engine->add_upload("t", SourceKind::files, "",
-                       {{.path = "a.txt", .bytes = "range"}, {.path = "b.txt", .bytes = "rang"}});
+                       {{.path = "a.txt", .bytes = "binary"}, {.path = "b.txt", .bytes = "binry"}});
     engine->wait_idle();
-    SearchRequest request = query("range");
+    SearchRequest request = query("binary");
     request.explain = true;
 
     const auto response = engine->search(request);
 
-    // "range" exists, so "rang" (1 edit away) is not even searched.
+    // "binary" exists, so "binry" (1 edit away) is not even searched.
+    // (Words chosen with different stems: "range" and "rang" would share
+    // the stem "rang" and find each other as forms of one word.)
     ASSERT_EQ(response.total, 1u);
     EXPECT_EQ(response.results[0].title, "a");
 }

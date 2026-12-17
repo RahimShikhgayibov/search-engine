@@ -219,8 +219,8 @@ TEST(Bm25, WeightsScaleATermsShareOfTheScore) {
     index.add_document("other text");
     const Bm25Ranker ranker(index);
 
-    const auto full = ranker.rank_terms({{.term = "fuzzy", .weight = 1.0, .label = ""}});
-    const auto half = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)"}});
+    const auto full = ranker.rank_terms({{.term = "fuzzy", .weight = 1.0, .label = "", .stem = false}});
+    const auto half = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)", .stem = false}});
 
     ASSERT_EQ(full.size(), 1u);
     ASSERT_EQ(half.size(), 1u);
@@ -282,7 +282,7 @@ TEST(Bm25, TypoMatchesGetAWeightedTitleBoost) {
     index.add_document("Other", "text");
     const Bm25Ranker ranker(index);
 
-    const auto results = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)"}});
+    const auto results = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)", .stem = false}});
 
     ASSERT_EQ(results.size(), 1u);
     ASSERT_EQ(results[0].contributions.size(), 2u);

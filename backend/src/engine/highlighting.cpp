@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "search/text/stemming.hpp"
 #include "search/text/tokenizer.hpp"
 #include "search/text/unicode.hpp"
 
@@ -34,9 +35,22 @@ std::string collapse_whitespace(std::string_view text) {
 
 }  // namespace
 
+bool Marks::matches(const text::Token& token, std::string_view text) const {
+    if (terms.contains(token.term)) return true;
+    if (stems.empty()) return false;
+    for (const std::string& stem : text::word_stems(text.substr(token.start, token.length), token.term)) {
+        if (stems.contains(stem)) return true;
+    }
+    return false;
+}
+
 std::vector<Range> find_highlights(std::string_view text, const TermSet& terms) {
+    return find_highlights(text, Marks{.terms = terms, .stems = {}});
+}
+
+std::vector<Range> find_highlights(std::string_view text, const Marks& marks) {
     std::vector<Range> ranges;
-    if (terms.empty()) {
+    if (marks.empty()) {
         return ranges;
     }
     // Byte offsets -> UTF-16 offsets. Walking forward and counting only the
@@ -44,7 +58,7 @@ std::vector<Range> find_highlights(std::string_view text, const TermSet& terms) 
     std::size_t byte_cursor = 0;
     std::size_t utf16_cursor = 0;
     for (const text::Token& token : text::tokenize(text)) {
-        if (!terms.contains(token.term)) {
+        if (!marks.matches(token, text)) {
             continue;
         }
         utf16_cursor += text::utf16_length(text.substr(byte_cursor, token.start - byte_cursor));
@@ -70,18 +84,26 @@ std::optional<std::size_t> find_phrase(std::string_view text, const std::vector<
 }
 
 Snippet make_snippet(std::string_view text, const TermSet& terms, std::size_t max_bytes) {
+    return make_snippet(text, Marks{.terms = terms, .stems = {}}, max_bytes);
+}
+
+Snippet make_snippet_at(std::string_view text, const TermSet& terms, std::size_t first, std::size_t max_bytes) {
+    return make_snippet_at(text, Marks{.terms = terms, .stems = {}}, first, max_bytes);
+}
+
+Snippet make_snippet(std::string_view text, const Marks& marks, std::size_t max_bytes) {
     // Where is the first match? (None: start at the beginning.)
     std::size_t first = 0;
     for (const text::Token& token : text::tokenize(text)) {
-        if (terms.contains(token.term)) {
+        if (marks.matches(token, text)) {
             first = token.start;
             break;
         }
     }
-    return make_snippet_at(text, terms, first, max_bytes);
+    return make_snippet_at(text, marks, first, max_bytes);
 }
 
-Snippet make_snippet_at(std::string_view text, const TermSet& terms, std::size_t first, std::size_t max_bytes) {
+Snippet make_snippet_at(std::string_view text, const Marks& marks, std::size_t first, std::size_t max_bytes) {
     Snippet snippet;
     first = std::min(first, text.size());
     snippet.match_offset = first;
@@ -110,7 +132,7 @@ Snippet make_snippet_at(std::string_view text, const TermSet& terms, std::size_t
 
     // 3. Highlights are found in the final snippet itself, so they always
     //    line up with what the user sees.
-    snippet.highlights = find_highlights(snippet.text, terms);
+    snippet.highlights = find_highlights(snippet.text, marks);
     return snippet;
 }
 

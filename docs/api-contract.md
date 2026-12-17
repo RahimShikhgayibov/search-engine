@@ -49,6 +49,11 @@ must allow its origin (e.g. `http://localhost:5173`).
 | `explain`  | bool   | no       | `false` | Add `explanation` to each result.      |
 | `source`   | string | no       |         | Only search this source id.            |
 
+**Forms of a word.** Words are also matched by their stem (English: the
+Snowball/Porter2 stemmer): `indexing` finds `indexes` and `indexed`, ranked
+below the typed form. Highlights mark each form as it is written. Phrases,
+typo tolerance and autocomplete use exact words only.
+
 **Phrases.** Words in double quotes (`"`, `“ ”` or `« »`) must appear next to
 each other, in that order: `"binary search" trie` finds documents with the
 phrase "binary search", ranked by all three words. Quoted words are not
@@ -116,6 +121,9 @@ Every result also carries how its score was built (the "Show scoring" panel):
 - One `BM25: '<word>'` line per query word the document contains.
 - One extra `... in title` line when the word is also in the title: the
   title boost, `boost × idf` (× weight for typo matches).
+- `BM25: '<word> (any form)'`: other forms of the word, found by its stem
+  ("indexing" also finds "indexes"), with weight 0.7 so the typed form ranks
+  first. Left out when the document only has the typed form.
 
 - `value`s add up to `score` (the UI warns when they don't).
 - `label` is short; `detail` (optional) holds the raw numbers.
