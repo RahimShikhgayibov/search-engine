@@ -3,7 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace search::fuzzy;
@@ -29,6 +32,45 @@ TEST(Levenshtein, CountsLettersNotBytes) {
 TEST(Levenshtein, IsSymmetric) {
     EXPECT_EQ(levenshtein(std::string_view("flaw"), std::string_view("lawn")),
               levenshtein(std::string_view("lawn"), std::string_view("flaw")));
+}
+
+// ── Damerau-Levenshtein ──────────────────────────────────────────────────────
+
+TEST(DamerauLevenshtein, ASwapIsOneEdit) {
+    EXPECT_EQ(damerau_levenshtein(std::string_view("sehre"), std::string_view("seher")), 1u);
+    EXPECT_EQ(damerau_levenshtein(std::string_view("teh"), std::string_view("the")), 1u);
+    EXPECT_EQ(damerau_levenshtein(std::string_view("ab"), std::string_view("ba")), 1u);
+    // Plain Levenshtein needs two edits for the same swaps.
+    EXPECT_EQ(levenshtein(std::string_view("sehre"), std::string_view("seher")), 2u);
+    EXPECT_EQ(levenshtein(std::string_view("ab"), std::string_view("ba")), 2u);
+}
+
+TEST(DamerauLevenshtein, OtherwiseTheSameAsLevenshtein) {
+    for (const auto& [a, b] : std::vector<std::pair<std::string, std::string>>{
+             {"kitten", "sitting"}, {"fuzy", "fuzzy"}, {"search", "serch"}, {"index", "indez"},
+             {"same", "same"}, {"", "abc"}, {"abc", ""}, {"şəhər", "seher"}}) {
+        EXPECT_EQ(damerau_levenshtein(std::string_view(a), std::string_view(b)),
+                  levenshtein(std::string_view(a), std::string_view(b)))
+            << a << " / " << b;
+    }
+}
+
+TEST(DamerauLevenshtein, SwapsAndOtherEditsAddUp) {
+    // Two separate swaps: 2.
+    EXPECT_EQ(damerau_levenshtein(std::string_view("abcd"), std::string_view("badc")), 2u);
+    // A swap (1), a missing letter (1), and both together (2).
+    EXPECT_EQ(damerau_levenshtein(std::string_view("binray"), std::string_view("binary")), 1u);
+    EXPECT_EQ(damerau_levenshtein(std::string_view("binry"), std::string_view("binary")), 1u);
+    EXPECT_EQ(damerau_levenshtein(std::string_view("bnray"), std::string_view("binary")), 2u);
+    // The "optimal string alignment" rule: swapped letters are not edited
+    // again, so "ca" -> "abc" is 3 (true Damerau would say 2).
+    EXPECT_EQ(damerau_levenshtein(std::string_view("ca"), std::string_view("abc")), 3u);
+}
+
+TEST(DamerauLevenshtein, CountsLettersAndIsSymmetric) {
+    EXPECT_EQ(damerau_levenshtein(std::string_view("əş"), std::string_view("şə")), 1u);  // 2-byte letters
+    EXPECT_EQ(damerau_levenshtein(std::string_view("flaw"), std::string_view("lawn")),
+              damerau_levenshtein(std::string_view("lawn"), std::string_view("flaw")));
 }
 
 TEST(Levenshtein, TyposAllowedGrowWithLength) {
@@ -110,20 +152,66 @@ TEST(Vocabulary, CloserWinsThenMoreFrequent) {
     EXPECT_EQ(found[0].distance, 1u);
 }
 
-TEST(Vocabulary, AgreesWithPlainLevenshtein) {
-    // The trie search must find exactly what comparing every word would find.
+TEST(Vocabulary, FindsSwappedLettersAsOneEdit) {
+    const Vocabulary v = sample();
+
+    const auto found = v.within("sehre", 1, 10);  // e and r swapped
+
+    ASSERT_EQ(terms(found), (std::vector<std::string>{"seher"}));
+    EXPECT_EQ(found[0].distance, 1u);
+    EXPECT_EQ(terms(v.within("fucntion", 1, 10)), (std::vector<std::string>{"function"}));
+}
+
+TEST(Vocabulary, AgreesWithComparingEveryWord) {
+    // The trie search must find exactly what comparing every word with
+    // damerau_levenshtein would find, with the same distances.
     const Vocabulary v = sample();
     const std::vector<std::string> all{"fuzzy", "function", "fun", "search", "seher", "serch"};
-    for (const std::string query : {"fuzzi", "srch", "funtion", "sea", "x", "seher"}) {
+    for (const std::string query : {"fuzzi", "srch", "funtion", "sea", "x", "seher", "sehre", "fnu", "esarch"}) {
         for (std::size_t max = 0; max <= 2; ++max) {
             std::vector<std::string> expected;
             for (const auto& word : all) {
-                if (levenshtein(std::string_view(query), std::string_view(word)) <= max) expected.push_back(word);
+                if (damerau_levenshtein(std::string_view(query), std::string_view(word)) <= max) expected.push_back(word);
             }
             auto got = terms(v.within(query, max, 100));
             std::sort(expected.begin(), expected.end());
             std::sort(got.begin(), got.end());
             EXPECT_EQ(got, expected) << query << " within " << max;
+        }
+    }
+}
+
+TEST(Vocabulary, AgreesWithComparingEveryWordOnRandomWords) {
+    // Many random short words over 4 letters: lots of shared prefixes and
+    // swaps, so every branch of the trie DP gets exercised.
+    std::mt19937 random(42);
+    auto random_word = [&](std::size_t max_length) {
+        std::uniform_int_distribution<std::size_t> length(1, max_length);
+        std::uniform_int_distribution<int> letter(0, 3);
+        std::string word;
+        for (std::size_t n = length(random); n > 0; --n) word += static_cast<char>('a' + letter(random));
+        return word;
+    };
+    Vocabulary v;
+    std::vector<std::string> all;
+    for (int i = 0; i < 300; ++i) {
+        const std::string word = random_word(7);
+        if (!v.contains(word)) all.push_back(word);
+        v.add(word, 1);
+    }
+    for (int i = 0; i < 200; ++i) {
+        const std::string query = random_word(8);
+        for (std::size_t max = 0; max <= 2; ++max) {
+            std::vector<std::pair<std::string, std::size_t>> expected;
+            for (const auto& word : all) {
+                const std::size_t d = damerau_levenshtein(std::string_view(query), std::string_view(word));
+                if (d <= max) expected.emplace_back(word, d);
+            }
+            std::vector<std::pair<std::string, std::size_t>> got;
+            for (const auto& entry : v.within(query, max, 10000)) got.emplace_back(entry.term, entry.distance);
+            std::sort(expected.begin(), expected.end());
+            std::sort(got.begin(), got.end());
+            ASSERT_EQ(got, expected) << query << " within " << max;
         }
     }
 }

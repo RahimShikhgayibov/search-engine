@@ -40,7 +40,8 @@ public:
     /// then alphabetical. At most `limit`.
     [[nodiscard]] std::vector<Entry> complete(std::string_view prefix, std::size_t limit) const;
 
-    /// Words within `max_distance` edits of `word`, closest first, then most
+    /// Words within `max_distance` edits of `word` (Damerau-Levenshtein: a
+    /// swap of two neighbouring letters is one edit), closest first, then most
     /// frequent, then alphabetical. At most `limit`.
     [[nodiscard]] std::vector<Entry> within(std::string_view word, std::size_t max_distance, std::size_t limit) const;
 

@@ -467,14 +467,17 @@ TEST_F(EngineTest, CorrectionsUseTheSpellingFromTheDocuments) {
     EXPECT_EQ(engine->search(query("sehr")).did_you_mean, "şəhər");
 }
 
-TEST_F(EngineTest, SwappedLettersCountAsTwoEdits) {
+TEST_F(EngineTest, SwappedLettersCountAsOneTypo) {
     upload_notes();
     engine->wait_idle();
 
-    // A known limit of plain Levenshtein: "sehre" (e and r swapped) is 2
-    // edits from "seher", and a 5-letter word may only have 1 typo.
-    // Damerau-Levenshtein would count the swap as 1; a possible upgrade.
-    EXPECT_EQ(engine->search(query("sehre")).total, 0u);
+    // "sehre" has e and r swapped. Plain Levenshtein counted that as 2 edits,
+    // too many for a 5-letter word (1 typo allowed); Damerau-Levenshtein
+    // counts the swap as one, so the note is found.
+    const auto response = engine->search(query("sehre"));
+
+    EXPECT_EQ(response.total, 1u);
+    EXPECT_EQ(response.did_you_mean, "şəhər");
 }
 
 TEST_F(EngineTest, ExactWordsGiveNoDidYouMean) {
