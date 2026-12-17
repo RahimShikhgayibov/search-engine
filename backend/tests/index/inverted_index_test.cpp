@@ -216,3 +216,71 @@ TEST(InvertedIndex, RemovedDocumentsHaveNoTitle) {
     EXPECT_EQ(index.title_length(doc), 0u);
     EXPECT_EQ(index.title_length(99), 0u);  // unknown id
 }
+
+// ── Phrases ─────────────────────────────────────────────────────────────────
+
+TEST(InvertedIndex, APhraseNeedsItsWordsNextToEachOtherInOrder) {
+    InvertedIndex index;
+    const DocId together = index.add_document("Binary search halves the range");
+    const DocId apart = index.add_document("Binary trees make search fast");
+    const DocId reversed = index.add_document("Search binary data");
+
+    // All three contain both words...
+    EXPECT_EQ(index.match_all("binary search"), (Ids{together, apart, reversed}));
+    // ...but only one has them as a phrase.
+    EXPECT_EQ(index.match_phrase("binary search"), (Ids{together}));
+    EXPECT_EQ(index.match_phrase("search binary"), (Ids{reversed}));
+}
+
+TEST(InvertedIndex, APhraseMayBeAnywhereAndMoreThanOnce) {
+    InvertedIndex index;
+    // "binary" at 0 and 3; only the second is followed by "search".
+    const DocId doc = index.add_document("binary trees and binary search, again binary search");
+
+    EXPECT_EQ(index.match_phrase("binary search"), (Ids{doc}));
+}
+
+TEST(InvertedIndex, PhrasesAreFoldedAndIgnorePunctuation) {
+    InvertedIndex index;
+    const DocId doc = index.add_document("Bakı, şəhər mərkəzi: park");
+
+    EXPECT_EQ(index.match_phrase("seher MERKEZI"), (Ids{doc}));
+    EXPECT_EQ(index.match_phrase("baki seher merkezi park"), (Ids{doc}));
+}
+
+TEST(InvertedIndex, RepeatedWordsInAPhraseCount) {
+    InvertedIndex index;
+    const DocId twice = index.add_document("new new york");
+    index.add_document("new york");
+
+    EXPECT_EQ(index.match_phrase("new new york"), (Ids{twice}));
+}
+
+TEST(InvertedIndex, OneWordPhrasesAndUnknownWords) {
+    InvertedIndex index;
+    const DocId doc = index.add_document("binary search");
+
+    EXPECT_EQ(index.match_phrase("search"), (Ids{doc}));
+    EXPECT_TRUE(index.match_phrase("binary tree").empty());
+    EXPECT_TRUE(index.match_phrase("").empty());
+    EXPECT_TRUE(index.match_phrase(" ... ").empty());
+}
+
+TEST(InvertedIndex, APhraseDoesNotRunFromTheTitleIntoTheBody) {
+    InvertedIndex index;
+    // Title ends with "binary", body starts with "search".
+    index.add_document("Notes on binary", "search trees");
+    const DocId inside = index.add_document("Notes", "binary search trees");
+
+    EXPECT_EQ(index.match_phrase("binary search"), (Ids{inside}));
+}
+
+TEST(InvertedIndex, RemovedDocumentsDropOutOfPhraseMatches) {
+    InvertedIndex index;
+    const DocId a = index.add_document("binary search");
+    const DocId b = index.add_document("binary search");
+
+    index.remove_document(a);
+
+    EXPECT_EQ(index.match_phrase("binary search"), (Ids{b}));
+}

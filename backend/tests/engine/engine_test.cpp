@@ -215,6 +215,72 @@ TEST_F(EngineTest, TitleMatchesComeFirstAndShowInTheExplanation) {
     EXPECT_NEAR(explanation[0].value + explanation[1].value, response.results[0].score, 1e-9);
 }
 
+TEST_F(EngineTest, QuotedPhrasesNeedTheWordsSideBySide) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "together.txt", .bytes = "Binary search halves the range."},
+                        {.path = "apart.txt", .bytes = "Binary trees make search fast."}});
+    engine->wait_idle();
+
+    // Without quotes both match; with quotes only the one with the phrase.
+    EXPECT_EQ(engine->search(query("binary search")).total, 2u);
+    const auto response = engine->search(query("\"binary search\""));
+
+    ASSERT_EQ(response.total, 1u);
+    EXPECT_EQ(response.results[0].title, "together");
+    EXPECT_FALSE(response.did_you_mean.has_value());
+}
+
+TEST_F(EngineTest, PhrasesAndPlainWordsMix) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "Binary search on a sorted array."},
+                        {.path = "b.txt", .bytes = "Binary search, and a trie for prefixes."},
+                        {.path = "c.txt", .bytes = "A trie, binary trees and search."}});
+    engine->wait_idle();
+
+    const auto response = engine->search(query("\"binary search\" trie"));
+
+    // c has every word but not the phrase: left out. b has both: first.
+    ASSERT_EQ(response.total, 2u);
+    EXPECT_EQ(response.results[0].title, "b");
+    EXPECT_EQ(response.results[1].title, "a");
+}
+
+TEST_F(EngineTest, PhraseWordsAreNotGuessedButCorrectionsAreSuggested) {
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "a.txt", .bytes = "Binary search halves the range."}});
+    engine->wait_idle();
+
+    // Outside quotes the typo is forgiven...
+    EXPECT_EQ(engine->search(query("binarry search")).total, 1u);
+    // ...inside quotes it is not, but "Did you mean" keeps the quotes.
+    const auto response = engine->search(query("\"binarry search\" range"));
+
+    EXPECT_EQ(response.total, 0u);
+    EXPECT_EQ(response.did_you_mean, "\"binary search\" range");
+}
+
+TEST_F(EngineTest, AnUnclosedQuoteSearchesThePlainWords) {
+    engine->add_upload("Notes", SourceKind::files, "",
+                       {{.path = "together.txt", .bytes = "Binary search halves the range."},
+                        {.path = "apart.txt", .bytes = "Binary trees make search fast."}});
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->search(query("\"binary search")).total, 2u);
+}
+
+TEST_F(EngineTest, ThePhraseIsWhatTheSnippetShows) {
+    std::string text = "Binary trees come first. ";
+    for (int i = 0; i < 40; ++i) text += "Some other words in between. ";
+    text += "Then binary search, the real topic.";
+    engine->add_upload("Notes", SourceKind::files, "", {{.path = "long.txt", .bytes = text}});
+    engine->wait_idle();
+
+    const auto response = engine->search(query("\"binary search\""));
+
+    ASSERT_EQ(response.total, 1u);
+    EXPECT_NE(response.results[0].snippet.find("binary search, the real topic"), std::string::npos)
+        << response.results[0].snippet;
+}
+
 TEST_F(EngineTest, FiltersBySourceAndPaginates) {
     upload_notes();
     engine->add_upload("Other", SourceKind::files, "", {{.path = "a.txt", .bytes = "binary trees"}, {.path = "b.txt", .bytes = "binary heaps"}});

@@ -5,6 +5,8 @@
 #include <string>
 
 using search::engine::find_highlights;
+using search::engine::find_phrase;
+using search::engine::make_snippet_at;
 using search::engine::make_snippet;
 using search::engine::Range;
 using search::engine::TermSet;
@@ -75,3 +77,35 @@ TEST(Snippet, NeverCutsALetterInHalf) {
         EXPECT_EQ(r.end - r.start, 5u);
     }
 }
+
+// ── Phrases ─────────────────────────────────────────────────────────────────
+
+TEST(Phrase, FindsWhereThePhraseStartsInBytes) {
+    const std::string text = "Binary trees. Then Binary Search!";
+
+    EXPECT_EQ(find_phrase(text, {"binary", "search"}), text.find("Binary Search"));
+    EXPECT_EQ(find_phrase(text, {"binary"}), 0u);
+    EXPECT_FALSE(find_phrase(text, {"search", "binary"}).has_value());
+    EXPECT_FALSE(find_phrase(text, {}).has_value());
+}
+
+TEST(Phrase, ComparesFoldedWords) {
+    const std::string text = "Bakı: Şəhər mərkəzi";  // "Ş" starts after "Bakı: " = 7 bytes
+
+    EXPECT_EQ(find_phrase(text, {"seher", "merkezi"}), 7u);
+}
+
+TEST(Snippet, CanStartAtAGivenMatch) {
+    std::string text = "binary trees. ";
+    for (int i = 0; i < 40; ++i) text += "filler words here. ";
+    const std::size_t phrase = text.size();
+    text += "binary search at the end.";
+
+    const auto plain = make_snippet(text, {"binary", "search"});
+    const auto at_phrase = make_snippet_at(text, {"binary", "search"}, phrase);
+
+    EXPECT_EQ(plain.match_offset, 0u);  // the first "binary"
+    EXPECT_EQ(at_phrase.match_offset, phrase);
+    EXPECT_NE(at_phrase.text.find("binary search at the end."), std::string::npos);
+}
+

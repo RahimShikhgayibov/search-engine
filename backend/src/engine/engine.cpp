@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "search/engine/highlighting.hpp"
+#include "search/engine/query.hpp"
 #include "search/fuzzy/levenshtein.hpp"
 #include "search/fuzzy/vocabulary.hpp"
 #include "search/index/inverted_index.hpp"
@@ -638,71 +639,130 @@ namespace {
 
 /// A query turned into what the ranker and the highlighter need.
 struct ExpandedQuery {
-    std::vector<ranking::QueryTerm> terms;  ///< what to score
-    TermSet highlight;                      ///< what to mark in results
+    std::vector<ranking::QueryTerm> terms;          ///< what to score
+    TermSet highlight;                              ///< what to mark in results
+    std::vector<std::vector<std::string>> phrases;  ///< folded words of each "quoted phrase"
     std::optional<std::string> did_you_mean;
 };
 
-/// Typo tolerance. For every word of the query:
-///   - known word          -> scored as is (weight 1);
-///   - unknown word        -> the closest known words within a few edits
-///                            (see max_typos_for_length) are scored instead,
-///                            with a lower weight: 1 edit = 0.5, 2 = 0.33,
-///                            so exact matches always win;
-///   - nothing close       -> the word is left out.
-/// If any word was replaced, "Did you mean" is the query with each unknown
-/// word replaced by its best candidate, spelled as in the documents.
+/// Reads a query: quoted phrases (see split_query) and typo tolerance.
+///
+/// Every word, quoted or not, is scored with BM25. On top of that:
+///   - a word outside quotes that is not in the index is replaced by the
+///     closest known words within a few edits (see max_typos_for_length),
+///     with a lower weight: 1 edit = 0.5, 2 = 0.33, so exact matches win;
+///     nothing close: the word is left out;
+///   - a phrase is "exactly this": its words are not guessed, and a result
+///     must contain them next to each other (checked by the caller).
+/// If any word has a close known word instead, "Did you mean" is the query
+/// with each such word replaced by its best candidate, spelled as in the
+/// documents, phrases kept in quotes.
 ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index,
                            const fuzzy::Vocabulary* vocabulary) {
     constexpr std::size_t kCandidatesPerWord = 3;
 
     ExpandedQuery out;
-    std::vector<std::string> corrected;
+    std::vector<std::string> corrected_parts;
     bool changed = false;
-    std::unordered_set<std::string> seen;
+    std::unordered_set<std::string> scored;  // a repeated word is scored once
 
-    for (const text::Token& token : text::tokenize(q)) {
-        const std::string typed = text::lowercase(q.substr(token.start, token.length));
-        if (!seen.insert(token.term).second) continue;  // repeated word
+    auto closest = [&](std::string_view term) {
+        const std::size_t letters = text::to_code_points(term).size();
+        return vocabulary ? vocabulary->within(term, fuzzy::max_typos_for_length(letters), kCandidatesPerWord)
+                          : std::vector<fuzzy::Vocabulary::Entry>{};
+    };
+    auto shown = [&](const std::string& term) {
+        const std::string_view form = index.display_form(term);
+        return form.empty() ? term : std::string(form);
+    };
 
-        if (!index.postings(token.term).empty()) {
-            out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}});
-            out.highlight.insert(token.term);
-            corrected.push_back(typed);
-            continue;
+    for (const QueryPart& part : split_query(q)) {
+        std::vector<std::string> corrected;
+        std::vector<std::string> phrase;
+
+        for (const text::Token& token : text::tokenize(part.text)) {
+            const std::string typed = text::lowercase(std::string_view(part.text).substr(token.start, token.length));
+            const bool known = !index.postings(token.term).empty();
+            if (part.phrase) phrase.push_back(token.term);
+
+            if (known) {
+                if (scored.insert(token.term).second) {
+                    out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}});
+                    out.highlight.insert(token.term);
+                }
+                corrected.push_back(typed);
+                continue;
+            }
+
+            const auto candidates = closest(token.term);
+            if (candidates.empty()) {
+                corrected.push_back(typed);
+                continue;
+            }
+            // Inside quotes: only suggest the correction, don't search for it.
+            if (!part.phrase && scored.insert(token.term).second) {
+                for (const auto& candidate : candidates) {
+                    out.terms.push_back({
+                        .term = candidate.term,
+                        .weight = 1.0 / (1.0 + static_cast<double>(candidate.distance)),
+                        .label = std::format("{} (for {})", shown(candidate.term), typed),
+                    });
+                    out.highlight.insert(candidate.term);
+                }
+            }
+            corrected.push_back(shown(candidates.front().term));
+            changed = true;
         }
 
-        const std::size_t letters = text::to_code_points(token.term).size();
-        const auto candidates = vocabulary
-            ? vocabulary->within(token.term, fuzzy::max_typos_for_length(letters), kCandidatesPerWord)
-            : std::vector<fuzzy::Vocabulary::Entry>{};
-        if (candidates.empty()) {
-            corrected.push_back(typed);
-            continue;
-        }
-        for (const auto& candidate : candidates) {
-            const std::string shown(index.display_form(candidate.term));
-            out.terms.push_back({
-                .term = candidate.term,
-                .weight = 1.0 / (1.0 + static_cast<double>(candidate.distance)),
-                .label = std::format("{} (for {})", shown.empty() ? candidate.term : shown, typed),
-            });
-            out.highlight.insert(candidate.term);
-        }
-        const std::string best(index.display_form(candidates.front().term));
-        corrected.push_back(best.empty() ? candidates.front().term : best);
-        changed = true;
-    }
-
-    if (changed) {
+        if (corrected.empty()) continue;  // only punctuation
         std::string joined;
         for (const std::string& word : corrected) {
             if (!joined.empty()) joined += ' ';
             joined += word;
         }
+        corrected_parts.push_back(part.phrase ? '"' + joined + '"' : joined);
+        if (!phrase.empty()) out.phrases.push_back(std::move(phrase));
+    }
+
+    if (changed) {
+        std::string joined;
+        for (const std::string& part : corrected_parts) {
+            if (!joined.empty()) joined += ' ';
+            joined += part;
+        }
         out.did_you_mean = joined;
     }
     return out;
+}
+
+/// Documents that contain every phrase of the query, ascending.
+/// Without phrases: nothing to check (std::nullopt = "all allowed").
+std::optional<std::vector<index::DocId>> phrase_matches(const ExpandedQuery& query,
+                                                        const index::InvertedIndex& index) {
+    if (query.phrases.empty()) return std::nullopt;
+    std::vector<index::DocId> allowed;
+    for (std::size_t i = 0; i < query.phrases.size(); ++i) {
+        std::vector<index::DocId> docs = index.match_phrase(query.phrases[i]);
+        if (i == 0) {
+            allowed = std::move(docs);
+        } else {
+            std::vector<index::DocId> both;
+            std::ranges::set_intersection(allowed, docs, std::back_inserter(both));
+            allowed = std::move(both);
+        }
+    }
+    return allowed;
+}
+
+/// The result snippet: around the first phrase if the query has one and the
+/// text contains it, else around the first matching word.
+Snippet snippet_for(std::string_view text, const ExpandedQuery& query) {
+    std::optional<std::size_t> first;
+    for (const auto& phrase : query.phrases) {
+        const auto at = find_phrase(text, phrase);
+        if (at && (!first || *at < *first)) first = at;
+    }
+    return first ? make_snippet_at(text, query.highlight, *first) : make_snippet(text, query.highlight);
 }
 
 SourceRef ref_of(const Source& s) {
@@ -739,6 +799,7 @@ SearchResponse Engine::search(const SearchRequest& request) const {
         const ranking::Bm25Ranker ranker(state_->index, state_->options.bm25);
         const auto scored = ranker.rank_terms(query.terms);
         const TermSet& highlight_terms = query.highlight;
+        const auto allowed = phrase_matches(query, state_->index);  // quoted phrases
 
         // Only documents of ready sources (and of the chosen source, if any).
         std::unordered_map<std::string, const Source*> sources;
@@ -746,6 +807,7 @@ SearchResponse Engine::search(const SearchRequest& request) const {
 
         std::vector<std::pair<const ranking::ScoredDocument*, const StoredDocument*>> matches;
         for (const auto& result : scored) {
+            if (allowed && !std::ranges::binary_search(*allowed, result.doc)) continue;
             const auto& doc = state_->documents.at(state_->document_by_doc.at(result.doc));
             const auto source = sources.find(doc.source_id);
             if (source == sources.end() || source->second->status != SourceStatus::ready) continue;
@@ -764,7 +826,7 @@ SearchResponse Engine::search(const SearchRequest& request) const {
             result.score = scored_doc->score;
             result.source = ref_of(*sources.at(doc->source_id));
 
-            const Snippet snippet = make_snippet(doc->data.plain, highlight_terms);
+            const Snippet snippet = snippet_for(doc->data.plain, query);
             result.snippet = snippet.text;
             result.location = location_of(*doc, snippet.match_offset);
             for (const Range& r : find_highlights(result.title, highlight_terms)) {
@@ -802,13 +864,14 @@ DocumentView Engine::document(const std::string& id, std::string_view q) const {
     if (!source) throw EngineError(404, "Document not found");
 
     const auto vocabulary = state_->current_vocabulary();
-    const TermSet terms = expand_query(q, state_->index, vocabulary.get()).highlight;
+    const ExpandedQuery query = expand_query(q, state_->index, vocabulary.get());
+    const TermSet& terms = query.highlight;
 
     DocumentView view;
     view.id = doc.id;
     view.title = doc.data.title;
     view.source = ref_of(*source);
-    view.location = location_of(doc, make_snippet(doc.data.plain, terms).match_offset);
+    view.location = location_of(doc, snippet_for(doc.data.plain, query).match_offset);
     view.content = doc.data.content;
     view.highlights = find_highlights(doc.data.content, terms);
     view.has_file = doc.data.type == ingest::DocumentType::pdf && !doc.original.empty();

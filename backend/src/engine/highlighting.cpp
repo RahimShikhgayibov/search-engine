@@ -55,22 +55,38 @@ std::vector<Range> find_highlights(std::string_view text, const TermSet& terms) 
     return ranges;
 }
 
-Snippet make_snippet(std::string_view text, const TermSet& terms, std::size_t max_bytes) {
-    Snippet snippet;
+std::optional<std::size_t> find_phrase(std::string_view text, const std::vector<std::string>& terms) {
+    if (terms.empty()) return std::nullopt;
+    const auto tokens = text::tokenize(text);
+    // Try every start; stop at the first place where all words line up.
+    for (std::size_t i = 0; i + terms.size() <= tokens.size(); ++i) {
+        bool all = true;
+        for (std::size_t k = 0; k < terms.size() && all; ++k) {
+            all = tokens[i + k].term == terms[k];
+        }
+        if (all) return tokens[i].start;
+    }
+    return std::nullopt;
+}
 
-    // 1. Where is the first match?
+Snippet make_snippet(std::string_view text, const TermSet& terms, std::size_t max_bytes) {
+    // Where is the first match? (None: start at the beginning.)
     std::size_t first = 0;
-    bool found = false;
     for (const text::Token& token : text::tokenize(text)) {
         if (terms.contains(token.term)) {
             first = token.start;
-            found = true;
             break;
         }
     }
-    snippet.match_offset = found ? first : 0;
+    return make_snippet_at(text, terms, first, max_bytes);
+}
 
-    // 2. Window: a little context before the match, then up to max_bytes.
+Snippet make_snippet_at(std::string_view text, const TermSet& terms, std::size_t first, std::size_t max_bytes) {
+    Snippet snippet;
+    first = std::min(first, text.size());
+    snippet.match_offset = first;
+
+    // 1. Window: a little context before the match, then up to max_bytes.
     std::size_t start = first > kContextBefore ? first - kContextBefore : 0;
     start = text::align_to_char_start(text, start);
     if (start > 0) {
@@ -88,11 +104,11 @@ Snippet make_snippet(std::string_view text, const TermSet& terms, std::size_t ma
         }
     }
 
-    // 3. One clean line, with "…" where text was cut off.
+    // 2. One clean line, with "…" where text was cut off.
     std::string body = collapse_whitespace(text.substr(start, end - start));
     snippet.text = (start > 0 ? "…" : "") + body + (end < text.size() ? "…" : "");
 
-    // 4. Highlights are found in the final snippet itself, so they always
+    // 3. Highlights are found in the final snippet itself, so they always
     //    line up with what the user sees.
     snippet.highlights = find_highlights(snippet.text, terms);
     return snippet;
