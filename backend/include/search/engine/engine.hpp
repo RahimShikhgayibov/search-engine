@@ -84,7 +84,15 @@ public:
 
     // ── Reading ──────────────────────────────────────────────────────────────
 
+    /// Ranked results. Words that appear nowhere are matched to known words
+    /// within a few typos ("fuzy" -> "fuzzy"), and `did_you_mean` then
+    /// carries the corrected query.
     [[nodiscard]] SearchResponse search(const SearchRequest& request) const;
+
+    /// Autocomplete: completions of the last word of `prefix`, most common
+    /// words first, each returned as the whole query ("binary se" ->
+    /// "binary search"). At most `limit` (1..10).
+    [[nodiscard]] std::vector<std::string> suggest(std::string_view prefix, std::size_t limit) const;
 
     /// One document in full, with the matches of `q` marked. Throws 404.
     [[nodiscard]] DocumentView document(const std::string& id, std::string_view q) const;

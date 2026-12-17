@@ -357,3 +357,116 @@ TEST(EngineWithoutCrawler, WebsitesAreNotAvailable) {
         EXPECT_EQ(e.status(), 501);
     }
 }
+
+// ── Typos, "Did you mean", suggestions ───────────────────────────────────────
+
+TEST_F(EngineTest, FindsWordsDespiteTyposAndSuggestTheCorrection) {
+    upload_notes();
+    engine->wait_idle();
+
+    const auto response = engine->search(query("binarry serch"));
+
+    ASSERT_EQ(response.total, 1u);
+    EXPECT_EQ(response.results[0].title, "notes");
+    EXPECT_EQ(response.did_you_mean, "binary search");
+    // The corrected words are highlighted in the snippet.
+    EXPECT_FALSE(response.results[0].highlights.empty());
+}
+
+TEST_F(EngineTest, CorrectionsUseTheSpellingFromTheDocuments) {
+    upload_notes();
+    engine->wait_idle();
+
+    // "sehr" is "seher" with one letter missing; the note wrote it "şəhər".
+    EXPECT_EQ(engine->search(query("sehr")).did_you_mean, "şəhər");
+}
+
+TEST_F(EngineTest, SwappedLettersCountAsTwoEdits) {
+    upload_notes();
+    engine->wait_idle();
+
+    // A known limit of plain Levenshtein: "sehre" (e and r swapped) is 2
+    // edits from "seher", and a 5-letter word may only have 1 typo.
+    // Damerau-Levenshtein would count the swap as 1; a possible upgrade.
+    EXPECT_EQ(engine->search(query("sehre")).total, 0u);
+}
+
+TEST_F(EngineTest, ExactWordsGiveNoDidYouMean) {
+    upload_notes();
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->search(query("binary search")).did_you_mean, std::nullopt);
+    // Typing without Azerbaijani letters is not a typo: folding handles it.
+    EXPECT_EQ(engine->search(query("seher")).did_you_mean, std::nullopt);
+}
+
+TEST_F(EngineTest, ExactMatchesBeatTypoMatches) {
+    engine->add_upload("t", SourceKind::files, "",
+                       {{.path = "a.txt", .bytes = "range"}, {.path = "b.txt", .bytes = "rang"}});
+    engine->wait_idle();
+    SearchRequest request = query("range");
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    // "range" exists, so "rang" (1 edit away) is not even searched.
+    ASSERT_EQ(response.total, 1u);
+    EXPECT_EQ(response.results[0].title, "a");
+}
+
+TEST_F(EngineTest, TypoMatchesShowUpInTheExplanation) {
+    upload_notes();
+    engine->wait_idle();
+    SearchRequest request = query("binarry");
+    request.explain = true;
+
+    const auto response = engine->search(request);
+
+    ASSERT_EQ(response.results.size(), 1u);
+    ASSERT_EQ(response.results[0].explanation.size(), 1u);
+    EXPECT_EQ(response.results[0].explanation[0].label, "BM25: 'binary (for binarry)'");
+    EXPECT_NE(response.results[0].explanation[0].detail.find("weight=0.50"), std::string::npos);
+}
+
+TEST_F(EngineTest, ShortWordsAreNotGuessed) {
+    upload_notes();
+    engine->wait_idle();
+    // "rn" is 2 letters: no typos allowed, so nothing is found.
+    EXPECT_EQ(engine->search(query("rn")).total, 0u);
+}
+
+TEST_F(EngineTest, SuggestsCompletionsOfTheLastWord) {
+    upload_notes();
+    engine->add_upload("more", SourceKind::files, "",
+                       {{.path = "x.txt", .bytes = "search engines search fast"}, {.path = "y.txt", .bytes = "searching"}});
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->suggest("sea", 5), (std::vector<std::string>{"search", "searching"}));
+    EXPECT_EQ(engine->suggest("Binary sea", 5), (std::vector<std::string>{"binary search", "binary searching"}));
+    EXPECT_EQ(engine->suggest("sea", 1), (std::vector<std::string>{"search"}));
+    // Completed words are shown as written in the documents.
+    EXPECT_EQ(engine->suggest("seh", 5), (std::vector<std::string>{"şəhər", "şəhərdir"}));
+    // Nothing to complete after a space, or for unknown beginnings.
+    EXPECT_TRUE(engine->suggest("binary ", 5).empty());
+    EXPECT_TRUE(engine->suggest("zzz", 5).empty());
+    EXPECT_TRUE(engine->suggest("", 5).empty());
+}
+
+TEST_F(EngineTest, SuggestionsFollowNewAndRemovedDocuments) {
+    EXPECT_TRUE(engine->suggest("lat", 5).empty());
+
+    const Source added = engine->add_upload("n", SourceKind::files, "", {{.path = "n.txt", .bytes = "lateral join"}});
+    engine->wait_idle();
+    EXPECT_EQ(engine->suggest("lat", 5), (std::vector<std::string>{"lateral"}));
+
+    engine->remove(added.id);
+    EXPECT_TRUE(engine->suggest("lat", 5).empty());
+}
+
+TEST_F(EngineTest, TheViewerMarksTypoMatchesToo) {
+    upload_notes();
+    engine->wait_idle();
+    const std::string id = engine->search(query("binarry")).results[0].id;
+
+    EXPECT_EQ(engine->document(id, "binarry").highlights.size(), 1u);
+}

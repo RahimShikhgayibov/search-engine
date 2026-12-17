@@ -86,6 +86,14 @@ public:
     /// Distinct terms currently in the index (the vocabulary size).
     [[nodiscard]] std::size_t term_count() const { return postings_.size(); }
 
+    /// Calls `visit(term, document_frequency)` for every term, in no order.
+    /// Used to build the vocabulary trie for fuzzy search and suggestions.
+    void for_each_term(const std::function<void(std::string_view term, std::size_t df)>& visit) const;
+
+    /// How the term was first written, lowercased but not folded:
+    /// "şəhər" for the term "seher". Empty for unknown terms.
+    [[nodiscard]] std::string_view display_form(std::string_view term) const;
+
 private:
     /// What the index remembers about one document.
     struct DocumentInfo {
@@ -105,6 +113,7 @@ private:
     static std::vector<std::string> query_terms(std::string_view query);
 
     std::unordered_map<std::string, std::vector<Posting>, StringHash, std::equal_to<>> postings_;
+    std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> display_forms_;
     std::vector<DocumentInfo> documents_;  // indexed by DocId
     std::size_t live_documents_ = 0;
     std::uint64_t total_length_ = 0;  // sum of the lengths of live documents

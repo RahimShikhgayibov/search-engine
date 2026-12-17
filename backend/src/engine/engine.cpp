@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <limits>
 #include <fstream>
 #include <mutex>
 #include <shared_mutex>
@@ -13,6 +14,8 @@
 #include <nlohmann/json.hpp>
 
 #include "search/engine/highlighting.hpp"
+#include "search/fuzzy/levenshtein.hpp"
+#include "search/fuzzy/vocabulary.hpp"
 #include "search/index/inverted_index.hpp"
 #include "search/ingest/document.hpp"
 #include "search/text/tokenizer.hpp"
@@ -81,16 +84,6 @@ std::string trim(std::string_view s) {
     if (first == std::string_view::npos) return "";
     const auto last = s.find_last_not_of(" \t\r\n");
     return std::string(s.substr(first, last - first + 1));
-}
-
-/// The distinct folded words of a query, in the order typed.
-std::vector<std::string> query_words(std::string_view q) {
-    std::vector<std::string> words;
-    std::unordered_set<std::string> seen;
-    for (const text::Token& token : text::tokenize(q)) {
-        if (seen.insert(token.term).second) words.push_back(token.term);
-    }
-    return words;
 }
 
 /// Writes a file so it is never half-written: write a temporary file next
@@ -191,6 +184,30 @@ struct Engine::State {
     std::uint64_t next_source = 1;
     std::uint64_t next_document = 1;
 
+    /// Changes whenever the index changes, so the vocabulary knows when it
+    /// is out of date.
+    std::uint64_t index_version = 0;
+
+    /// The vocabulary trie (fuzzy search, suggestions), rebuilt from the
+    /// index only when a search needs it and the index has changed since.
+    /// Many searches may hold the old one while a new one is built, hence
+    /// shared_ptr; its own small mutex because searches only hold a read lock.
+    mutable std::mutex vocabulary_mutex;
+    mutable std::shared_ptr<const fuzzy::Vocabulary> vocabulary;
+    mutable std::uint64_t vocabulary_version = std::numeric_limits<std::uint64_t>::max();
+
+    /// Caller holds at least a read lock on `mutex`.
+    std::shared_ptr<const fuzzy::Vocabulary> current_vocabulary() const {
+        std::lock_guard guard(vocabulary_mutex);
+        if (!vocabulary || vocabulary_version != index_version) {
+            auto fresh = std::make_shared<fuzzy::Vocabulary>();
+            index.for_each_term([&](std::string_view term, std::size_t df) { fresh->add(term, df); });
+            vocabulary = std::move(fresh);
+            vocabulary_version = index_version;
+        }
+        return vocabulary;
+    }
+
     /// Background jobs (run on the worker thread, defined below).
     void index_files(const std::string& source_id, std::uint64_t generation, const std::vector<PendingFile>& files);
     void crawl_site(const std::string& source_id, std::uint64_t generation, std::stop_token stop);
@@ -213,6 +230,7 @@ struct Engine::State {
 
     /// Puts a document into the index and the maps.
     void add_document(StoredDocument doc) {
+        ++index_version;
         doc.doc = index.add_document(doc.data.title + "\n" + doc.data.plain);
         document_by_doc[doc.doc] = doc.id;
         std::string id = doc.id;
@@ -221,6 +239,7 @@ struct Engine::State {
 
     /// Takes every document of a source out of the index and the maps.
     void remove_documents_of(const std::string& source_id) {
+        ++index_version;
         for (auto it = documents.begin(); it != documents.end();) {
             if (it->second.source_id == source_id) {
                 index.remove_document(it->second.doc);
@@ -617,6 +636,75 @@ void Engine::remove(const std::string& source_id) {
 
 namespace {
 
+/// A query turned into what the ranker and the highlighter need.
+struct ExpandedQuery {
+    std::vector<ranking::QueryTerm> terms;  ///< what to score
+    TermSet highlight;                      ///< what to mark in results
+    std::optional<std::string> did_you_mean;
+};
+
+/// Typo tolerance. For every word of the query:
+///   - known word          -> scored as is (weight 1);
+///   - unknown word        -> the closest known words within a few edits
+///                            (see max_typos_for_length) are scored instead,
+///                            with a lower weight: 1 edit = 0.5, 2 = 0.33,
+///                            so exact matches always win;
+///   - nothing close       -> the word is left out.
+/// If any word was replaced, "Did you mean" is the query with each unknown
+/// word replaced by its best candidate, spelled as in the documents.
+ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index,
+                           const fuzzy::Vocabulary* vocabulary) {
+    constexpr std::size_t kCandidatesPerWord = 3;
+
+    ExpandedQuery out;
+    std::vector<std::string> corrected;
+    bool changed = false;
+    std::unordered_set<std::string> seen;
+
+    for (const text::Token& token : text::tokenize(q)) {
+        const std::string typed = text::lowercase(q.substr(token.start, token.length));
+        if (!seen.insert(token.term).second) continue;  // repeated word
+
+        if (!index.postings(token.term).empty()) {
+            out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}});
+            out.highlight.insert(token.term);
+            corrected.push_back(typed);
+            continue;
+        }
+
+        const std::size_t letters = text::to_code_points(token.term).size();
+        const auto candidates = vocabulary
+            ? vocabulary->within(token.term, fuzzy::max_typos_for_length(letters), kCandidatesPerWord)
+            : std::vector<fuzzy::Vocabulary::Entry>{};
+        if (candidates.empty()) {
+            corrected.push_back(typed);
+            continue;
+        }
+        for (const auto& candidate : candidates) {
+            const std::string shown(index.display_form(candidate.term));
+            out.terms.push_back({
+                .term = candidate.term,
+                .weight = 1.0 / (1.0 + static_cast<double>(candidate.distance)),
+                .label = std::format("{} (for {})", shown.empty() ? candidate.term : shown, typed),
+            });
+            out.highlight.insert(candidate.term);
+        }
+        const std::string best(index.display_form(candidates.front().term));
+        corrected.push_back(best.empty() ? candidates.front().term : best);
+        changed = true;
+    }
+
+    if (changed) {
+        std::string joined;
+        for (const std::string& word : corrected) {
+            if (!joined.empty()) joined += ' ';
+            joined += word;
+        }
+        out.did_you_mean = joined;
+    }
+    return out;
+}
+
 SourceRef ref_of(const Source& s) {
     return SourceRef{.id = s.id, .name = s.name, .kind = s.kind, .vault_name = s.vault_name};
 }
@@ -641,19 +729,16 @@ SearchResponse Engine::search(const SearchRequest& request) const {
     response.page = std::max<std::size_t>(1, request.page);
     response.page_size = std::clamp<std::size_t>(request.page_size, 1, 50);
 
-    std::vector<ranking::QueryTerm> terms;
-    for (std::string& word : query_words(request.q)) {
-        terms.push_back(ranking::QueryTerm{.term = std::move(word), .weight = 1.0, .label = {}});
-    }
-
     std::shared_lock lock(state_->mutex);
 
-    if (!terms.empty()) {
-        const ranking::Bm25Ranker ranker(state_->index, state_->options.bm25);
-        const auto scored = ranker.rank_terms(terms);
+    const auto vocabulary = state_->current_vocabulary();
+    const ExpandedQuery query = expand_query(request.q, state_->index, vocabulary.get());
+    response.did_you_mean = query.did_you_mean;
 
-        TermSet highlight_terms;
-        for (const auto& t : terms) highlight_terms.insert(t.term);
+    if (!query.terms.empty()) {
+        const ranking::Bm25Ranker ranker(state_->index, state_->options.bm25);
+        const auto scored = ranker.rank_terms(query.terms);
+        const TermSet& highlight_terms = query.highlight;
 
         // Only documents of ready sources (and of the chosen source, if any).
         std::unordered_map<std::string, const Source*> sources;
@@ -714,8 +799,8 @@ DocumentView Engine::document(const std::string& id, std::string_view q) const {
     const Source* source = state_->find_source(doc.source_id);
     if (!source) throw EngineError(404, "Document not found");
 
-    TermSet terms;
-    for (std::string& word : query_words(q)) terms.insert(std::move(word));
+    const auto vocabulary = state_->current_vocabulary();
+    const TermSet terms = expand_query(q, state_->index, vocabulary.get()).highlight;
 
     DocumentView view;
     view.id = doc.id;
@@ -726,6 +811,29 @@ DocumentView Engine::document(const std::string& id, std::string_view q) const {
     view.highlights = find_highlights(doc.data.content, terms);
     view.has_file = doc.data.type == ingest::DocumentType::pdf && !doc.original.empty();
     return view;
+}
+
+std::vector<std::string> Engine::suggest(std::string_view prefix, std::size_t limit) const {
+    limit = std::clamp<std::size_t>(limit, 1, 10);
+
+    // Only the last word is completed, and only while it is being typed:
+    // "binary se" completes "se"; "binary " (ending in a space) does not.
+    const auto tokens = text::tokenize(prefix);
+    if (tokens.empty() || tokens.back().end() != prefix.size()) return {};
+    const text::Token& last = tokens.back();
+    const std::string before = text::lowercase(prefix.substr(0, last.start));
+
+    std::shared_lock lock(state_->mutex);
+    const auto vocabulary = state_->current_vocabulary();
+
+    std::vector<std::string> suggestions;
+    std::unordered_set<std::string> seen;
+    for (const auto& entry : vocabulary->complete(last.term, limit)) {
+        const std::string_view shown = state_->index.display_form(entry.term);
+        std::string suggestion = before + std::string(shown.empty() ? std::string_view(entry.term) : shown);
+        if (seen.insert(suggestion).second) suggestions.push_back(std::move(suggestion));
+    }
+    return suggestions;
 }
 
 StoredFile Engine::document_file(const std::string& id) const {
