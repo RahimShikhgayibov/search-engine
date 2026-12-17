@@ -163,3 +163,19 @@ TEST(InvertedIndex, AnEmptyDocumentStillGetsAnId) {
     EXPECT_EQ(index.document_length(doc), 0u);
     EXPECT_EQ(index.term_count(), 0u);
 }
+
+TEST_F(TwoNotes, KnowsTheAverageLengthAndDocumentFrequency) {
+    EXPECT_DOUBLE_EQ(index.average_document_length(), 4.5);  // (4 + 5) / 2
+    EXPECT_EQ(index.document_frequency("park"), 1u);
+    EXPECT_EQ(index.document_frequency("london"), 0u);
+
+    index.remove_document(baku);
+
+    EXPECT_DOUBLE_EQ(index.average_document_length(), 4.0);
+}
+
+TEST(InvertedIndex, AverageLengthOfAnEmptyIndexIsZero) {
+    InvertedIndex index;
+
+    EXPECT_DOUBLE_EQ(index.average_document_length(), 0.0);
+}

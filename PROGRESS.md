@@ -41,7 +41,7 @@ Each step builds on the previous one. The contract in
 |------|------------------------------------------------------------|----------------------------------|
 | 1    | Tokenizer: text -> folded words (Azerbaijani-aware) — **done** | everything                       |
 | 2    | Inverted index: word -> documents (+ positions), AND/OR matching — **in review** | `/api/search`, `highlights`      |
-| 3    | Ranking: TF-IDF first, then BM25                           | `score`, sort order              |
+| 3    | Ranking: BM25 (TF-IDF's successor), per-term score breakdown — **in review** | `score`, sort order, `explanation` |
 | 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) | `/api/sources/upload` |
 | 5    | Background indexing + sources storage (status, counts)     | Sources page, polling            |
 | 6    | Fuzzy matching: Levenshtein distance                       | typo-tolerant search             |
@@ -133,6 +133,12 @@ and cites them.
   search. Removal touches only the document's own terms. AND = two-pointer
   intersection of sorted lists, rarest word first; OR = sorted merge.
   Compression of posting lists (delta + varint) is a later optimization.
+- **Ranking: BM25** (step 3), defaults k1 = 1.2, b = 0.75, with Lucene's
+  always-positive idf `ln(1 + (N - df + 0.5) / (df + 0.5))`. OR matching:
+  any query word matches, more words score higher. Term-at-a-time scoring
+  over posting lists; `partial_sort` for top-k; ties by doc id (stable
+  order). Each result keeps per-term contributions (tf, idf, value) that
+  sum to the score: this feeds the "Show scoring" panel.
 - **CI**: GitHub Actions runs backend tests (sanitizer build + release
   build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
@@ -205,3 +211,10 @@ and cites them.
   `match_any(query)` (OR), `document_length(id)`, counts.
 - Lookups by `string_view` without copying (transparent hash).
 - 17 new tests (33 total), clean under ASan + UBSan and `-Werror`.
+
+### 2026-12-17 · Backend step 3: BM25 ranking (stacked PR on step 2, waiting for review)
+- `search::ranking::Bm25Ranker(index).rank(query, limit)` -> scored
+  documents, best first, with per-term contributions.
+- Index additions: `average_document_length()`, `document_frequency(term)`.
+- 13 new tests (46 total): exact numbers checked by hand, plus one test per
+  BM25 idea (rare words, repetitions with saturation, short vs long texts).

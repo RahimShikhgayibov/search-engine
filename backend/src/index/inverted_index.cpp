@@ -80,6 +80,7 @@ DocId InvertedIndex::add_document(std::string_view text) {
         list.back().positions.push_back(static_cast<std::uint32_t>(token.position));
     }
 
+    total_length_ += info.length;
     documents_.push_back(std::move(info));
     ++live_documents_;
     return doc;
@@ -106,6 +107,7 @@ bool InvertedIndex::remove_document(DocId doc) {
         }
     }
 
+    total_length_ -= info.length;
     info = DocumentInfo{};  // frees its term list; alive = false
     --live_documents_;
     return true;
@@ -170,6 +172,13 @@ std::vector<DocId> InvertedIndex::match_any(std::string_view query) const {
         result = std::move(merged);
     }
     return result;
+}
+
+double InvertedIndex::average_document_length() const {
+    if (live_documents_ == 0) {
+        return 0.0;
+    }
+    return static_cast<double>(total_length_) / static_cast<double>(live_documents_);
 }
 
 std::uint32_t InvertedIndex::document_length(DocId doc) const {
