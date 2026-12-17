@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include "search/text/stemming.hpp"
 #include "search/text/tokenizer.hpp"
 #include "search/text/unicode.hpp"
 
@@ -78,29 +79,40 @@ DocId InvertedIndex::add_document(std::string_view title, std::string_view body)
     return doc;
 }
 
+bool InvertedIndex::add_posting(std::vector<Posting>& list, DocId doc, std::uint32_t position) {
+    // This document has the newest (largest) id, so if it already has a
+    // posting here, it is the LAST one in the list. Checking the back is
+    // enough: no search, and the list stays sorted.
+    const bool first = list.empty() || list.back().doc != doc;
+    if (first) list.push_back(Posting{.doc = doc, .positions = {}});
+    // Tokens come in text order, so positions are appended ascending.
+    list.back().positions.push_back(position);
+    return first;
+}
+
 void InvertedIndex::add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position) {
     const auto tokens = text::tokenize(text);
     info.length += static_cast<std::uint32_t>(tokens.size());
 
     for (const text::Token& token : tokens) {
-        std::vector<Posting>& list = postings_[token.term];
+        const auto position = first_position + static_cast<std::uint32_t>(token.position);
+        const std::string_view surface = text.substr(token.start, token.length);
 
-        // This document has the newest (largest) id, so if it already has a
-        // posting for this term, it is the LAST one in the list. Checking
-        // the back is enough: no search, and the list stays sorted.
+        std::vector<Posting>& list = postings_[token.term];
         if (list.empty()) {
             // A brand-new word: remember how it was written, for display.
-            display_forms_.try_emplace(token.term, text::lowercase(text.substr(token.start, token.length)));
+            display_forms_.try_emplace(token.term, text::lowercase(surface));
         }
-        if (list.empty() || list.back().doc != doc) {
-            list.push_back(Posting{.doc = doc, .positions = {}});
+        if (add_posting(list, doc, position)) {
             info.terms.push_back(token.term);  // first time we see this term here
         }
-        // Tokens come in text order, so positions are appended ascending.
-        list.back().positions.push_back(first_position + static_cast<std::uint32_t>(token.position));
+
+        // The same occurrence, filed under its stem too (same position).
+        for (std::string& stem : text::word_stems(surface, token.term)) {
+            if (add_posting(stem_postings_[stem], doc, position)) info.stems.push_back(std::move(stem));
+        }
     }
 }
-
 std::uint32_t InvertedIndex::title_length(DocId doc) const {
     if (doc >= documents_.size() || !documents_[doc].alive) {
         return 0;
@@ -130,6 +142,14 @@ bool InvertedIndex::remove_document(DocId doc) {
         }
     }
 
+    for (const std::string& stem : info.stems) {
+        auto entry = stem_postings_.find(stem);
+        if (entry == stem_postings_.end()) continue;
+        std::vector<Posting>& list = entry->second;
+        if (auto it = find_posting(list, doc); it != list.end()) list.erase(it);
+        if (list.empty()) stem_postings_.erase(entry);
+    }
+
     total_length_ -= info.length;
     info = DocumentInfo{};  // frees its term list; alive = false
     --live_documents_;
@@ -142,6 +162,11 @@ const std::vector<Posting>& InvertedIndex::postings(std::string_view term) const
     // temporary std::string on every lookup.
     auto entry = postings_.find(term);
     return entry == postings_.end() ? kNoPostings : entry->second;
+}
+
+const std::vector<Posting>& InvertedIndex::stem_postings(std::string_view stem) const {
+    auto entry = stem_postings_.find(stem);
+    return entry == stem_postings_.end() ? kNoPostings : entry->second;
 }
 
 std::vector<std::string> InvertedIndex::query_terms(std::string_view query) {

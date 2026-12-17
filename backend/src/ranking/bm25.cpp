@@ -35,8 +35,10 @@ bool better(const ScoredDocument& a, const ScoredDocument& b) {
 
 Bm25Ranker::Bm25Ranker(const index::InvertedIndex& index, Bm25Params params) : index_(index), params_(params) {}
 
-double Bm25Ranker::idf(std::string_view term) const {
-    const auto df = static_cast<double>(index_.document_frequency(term));
+double Bm25Ranker::idf(std::string_view term) const { return idf_for(index_.document_frequency(term)); }
+
+double Bm25Ranker::idf_for(std::size_t document_frequency) const {
+    const auto df = static_cast<double>(document_frequency);
     if (df == 0.0) {
         return 0.0;
     }
@@ -49,7 +51,7 @@ double Bm25Ranker::idf(std::string_view term) const {
 std::vector<ScoredDocument> Bm25Ranker::rank(std::string_view query, std::size_t limit) const {
     std::vector<QueryTerm> terms;
     for (std::string& term : query_terms(query)) {
-        terms.push_back(QueryTerm{.term = std::move(term), .weight = 1.0, .label = {}});
+        terms.push_back(QueryTerm{.term = std::move(term), .weight = 1.0, .label = {}, .stem = false});
     }
     return rank_terms(terms, limit);
 }
@@ -66,11 +68,12 @@ std::vector<ScoredDocument> Bm25Ranker::rank_terms(const std::vector<QueryTerm>&
 
     for (const QueryTerm& query_term : terms) {
         const std::string& term = query_term.term;
-        const auto& postings = index_.postings(term);
+        const auto& postings = query_term.stem ? index_.stem_postings(term) : index_.postings(term);
         if (postings.empty()) {
             continue;  // unknown word: adds nothing
         }
-        const double term_idf = idf(term);  // same for every document: compute once
+        // df = one posting per document. Same for every document: compute once.
+        const double term_idf = idf_for(postings.size());
 
         for (const index::Posting& posting : postings) {
             const auto tf = static_cast<double>(posting.term_frequency());

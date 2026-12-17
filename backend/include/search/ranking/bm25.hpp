@@ -45,9 +45,12 @@ struct TermContribution {
 /// (step 6) adds close words ("fuzzy" for "fuzy") with a smaller weight, so
 /// an exact match always beats a guessed one.
 struct QueryTerm {
-    std::string term;   ///< folded index term
+    std::string term;   ///< folded index term (or a stem, see below)
     double weight = 1.0;
     std::string label;  ///< empty = use `term`
+    /// true: `term` is a stem, looked up among stems (any form of the word,
+    /// InvertedIndex::stem_postings) instead of exact words.
+    bool stem = false;
 };
 
 /// One search result before it is turned into JSON.
@@ -92,6 +95,9 @@ public:
     [[nodiscard]] double idf(std::string_view term) const;
 
 private:
+    /// idf from a document frequency (shared by words and stems).
+    [[nodiscard]] double idf_for(std::size_t document_frequency) const;
+
     const index::InvertedIndex& index_;
     Bm25Params params_;
 };

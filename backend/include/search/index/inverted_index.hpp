@@ -76,6 +76,13 @@ public:
     /// `term` must already be folded (see search::text::fold), e.g. "seher".
     [[nodiscard]] const std::vector<Posting>& postings(std::string_view term) const;
 
+    /// The posting list of a STEM: every document with any form of the word
+    /// ("index" -> documents with index, indexes, indexing...), or an empty
+    /// list. Positions are those of the forms. Stems are kept apart from the
+    /// words themselves, so phrases, typo tolerance and autocomplete still
+    /// work on exact words only. See search::text::word_stems.
+    [[nodiscard]] const std::vector<Posting>& stem_postings(std::string_view stem) const;
+
     /// Documents that contain EVERY word of the query (AND), ascending.
     /// The query is tokenized and folded like documents are.
     /// An empty query matches nothing.
@@ -130,6 +137,7 @@ private:
         std::uint32_t length = 0;          ///< number of words (title + body)
         std::uint32_t title_length = 0;    ///< of which in the title
         std::vector<std::string> terms;    ///< its distinct terms, to remove it fast
+        std::vector<std::string> stems;    ///< its distinct stems, same reason
         bool alive = false;
     };
 
@@ -144,10 +152,15 @@ private:
     /// `first_position`.
     void add_tokens(DocId doc, DocumentInfo& info, std::string_view text, std::uint32_t first_position);
 
+    /// Adds one occurrence of `key` at `position` to `lists` (the word
+    /// lists or the stem lists). Returns true if it is the document's first.
+    static bool add_posting(std::vector<Posting>& list, DocId doc, std::uint32_t position);
+
     /// The distinct folded terms of a query, in no particular order.
     static std::vector<std::string> query_terms(std::string_view query);
 
     std::unordered_map<std::string, std::vector<Posting>, StringHash, std::equal_to<>> postings_;
+    std::unordered_map<std::string, std::vector<Posting>, StringHash, std::equal_to<>> stem_postings_;
     std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> display_forms_;
     std::vector<DocumentInfo> documents_;  // indexed by DocId
     std::size_t live_documents_ = 0;

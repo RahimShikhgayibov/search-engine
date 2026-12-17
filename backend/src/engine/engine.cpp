@@ -20,6 +20,7 @@
 #include "search/fuzzy/vocabulary.hpp"
 #include "search/index/inverted_index.hpp"
 #include "search/ingest/document.hpp"
+#include "search/text/stemming.hpp"
 #include "search/text/tokenizer.hpp"
 #include "search/text/unicode.hpp"
 #include "search/watch/folder_scan.hpp"
@@ -1046,15 +1047,28 @@ namespace {
 /// A query turned into what the ranker and the highlighter need.
 struct ExpandedQuery {
     std::vector<ranking::QueryTerm> terms;          ///< what to score
-    TermSet highlight;                              ///< what to mark in results
+    Marks highlight;                                ///< what to mark in results
     std::vector<std::vector<std::string>> phrases;  ///< folded words of each "quoted phrase"
     std::optional<std::string> did_you_mean;
 };
 
-/// Reads a query: quoted phrases (see split_query) and typo tolerance.
+/// Same documents and same number of occurrences in each?
+bool same_occurrences(const std::vector<index::Posting>& a, const std::vector<index::Posting>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].doc != b[i].doc || a[i].positions.size() != b[i].positions.size()) return false;
+    }
+    return true;
+}
+
+/// Reads a query: quoted phrases (see split_query), other forms of a word
+/// (stems) and typo tolerance.
 ///
 /// Every word, quoted or not, is scored with BM25. On top of that:
-///   - a word outside quotes that is not in the index is replaced by the
+///   - a word outside quotes is also looked up by its stem, so other forms
+///     are found ("indexing" finds "indexes"), with a lower weight
+///     (kStemWeight), so the exact form still ranks first;
+///   - a word outside quotes that is in no form in the index is replaced by the
 ///     closest known words within a few edits (see max_typos_for_length),
 ///     with a lower weight: 1 edit = 0.5, 2 = 0.33, so exact matches win;
 ///     nothing close: the word is left out;
@@ -1066,11 +1080,14 @@ struct ExpandedQuery {
 ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index,
                            const fuzzy::Vocabulary* vocabulary) {
     constexpr std::size_t kCandidatesPerWord = 3;
+    // Other forms count, but less than the form that was typed.
+    constexpr double kStemWeight = 0.7;
 
     ExpandedQuery out;
     std::vector<std::string> corrected_parts;
     bool changed = false;
-    std::unordered_set<std::string> scored;  // a repeated word is scored once
+    std::unordered_set<std::string> scored;        // a repeated word is scored once
+    std::unordered_set<std::string> scored_stems;  // ...and so is a stem
 
     auto closest = [&](std::string_view term) {
         const std::size_t letters = text::to_code_points(term).size();
@@ -1087,15 +1104,33 @@ ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index
         std::vector<std::string> phrase;
 
         for (const text::Token& token : text::tokenize(part.text)) {
-            const std::string typed = text::lowercase(std::string_view(part.text).substr(token.start, token.length));
+            const std::string_view surface = std::string_view(part.text).substr(token.start, token.length);
+            const std::string typed = text::lowercase(surface);
             const bool known = !index.postings(token.term).empty();
             if (part.phrase) phrase.push_back(token.term);
 
-            if (known) {
-                if (scored.insert(token.term).second) {
-                    out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}});
-                    out.highlight.insert(token.term);
+            if (known && scored.insert(token.term).second) {
+                out.terms.push_back({.term = token.term, .weight = 1.0, .label = {}, .stem = false});
+                out.highlight.terms.insert(token.term);
+            }
+            // Other forms, by stem (not inside quotes: a phrase is "exactly this").
+            bool has_forms = false;
+            if (!part.phrase) {
+                for (const std::string& stem : text::word_stems(surface, token.term)) {
+                    const auto& forms = index.stem_postings(stem);
+                    if (forms.empty()) continue;
+                    has_forms = true;
+                    if (!scored_stems.insert(stem).second) continue;
+                    // If every occurrence of the stem IS this exact word, the
+                    // stem finds nothing new: skip it (no double counting).
+                    if (known && same_occurrences(forms, index.postings(token.term))) continue;
+                    out.terms.push_back(
+                        {.term = stem, .weight = kStemWeight, .label = typed + " (any form)", .stem = true});
+                    out.highlight.stems.insert(stem);
                 }
+            }
+            if (known || has_forms) {
+                // Found as typed or in another form: not a typo.
                 corrected.push_back(typed);
                 continue;
             }
@@ -1112,8 +1147,9 @@ ExpandedQuery expand_query(std::string_view q, const index::InvertedIndex& index
                         .term = candidate.term,
                         .weight = 1.0 / (1.0 + static_cast<double>(candidate.distance)),
                         .label = std::format("{} (for {})", shown(candidate.term), typed),
+                        .stem = false,
                     });
-                    out.highlight.insert(candidate.term);
+                    out.highlight.terms.insert(candidate.term);
                 }
             }
             corrected.push_back(shown(candidates.front().term));
@@ -1204,7 +1240,7 @@ SearchResponse Engine::search(const SearchRequest& request) const {
     if (!query.terms.empty()) {
         const ranking::Bm25Ranker ranker(state_->index, state_->options.bm25);
         const auto scored = ranker.rank_terms(query.terms);
-        const TermSet& highlight_terms = query.highlight;
+        const Marks& highlight_terms = query.highlight;
         const auto allowed = phrase_matches(query, state_->index);  // quoted phrases
 
         // Only documents of ready sources (and of the chosen source, if any).
@@ -1271,7 +1307,7 @@ DocumentView Engine::document(const std::string& id, std::string_view q) const {
 
     const auto vocabulary = state_->current_vocabulary();
     const ExpandedQuery query = expand_query(q, state_->index, vocabulary.get());
-    const TermSet& terms = query.highlight;
+    const Marks& terms = query.highlight;
 
     DocumentView view;
     view.id = doc.id;

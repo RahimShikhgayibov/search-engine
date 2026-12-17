@@ -7,14 +7,33 @@
 #include <vector>
 
 #include "search/engine/types.hpp"
+#include "search/text/token.hpp"
 
 namespace search::engine {
 
 /// The folded terms a result should be highlighted for.
 using TermSet = std::unordered_set<std::string>;
 
-/// Where the words of `terms` occur in `text`, as UTF-16 ranges for the
+/// What to mark in a text: exact words, and every form of some words.
+///
+///   terms {"index"}           marks "Index", "INDEX"         (folded match)
+///   stems {"index"}           also marks "indexing", "indexes": any word
+///                             whose stem is "index" (text::word_stems)
+///
+/// Marks are always placed on the words as they are written in the text:
+/// stemming only decides WHICH words are marked.
+struct Marks {
+    TermSet terms;
+    TermSet stems;
+
+    /// Is `token` (a word of `text`) one to mark?
+    [[nodiscard]] bool matches(const text::Token& token, std::string_view text) const;
+    [[nodiscard]] bool empty() const { return terms.empty() && stems.empty(); }
+};
+
+/// Where the marked words occur in `text`, as UTF-16 ranges for the
 /// frontend. Words are compared after folding, so "seher" marks "Şəhər".
+[[nodiscard]] std::vector<Range> find_highlights(std::string_view text, const Marks& marks);
 [[nodiscard]] std::vector<Range> find_highlights(std::string_view text, const TermSet& terms);
 
 /// A short piece of `text` around the first match, for a result list.
@@ -27,10 +46,13 @@ struct Snippet {
 /// About `max_bytes` long, starting a little before the first match, cut
 /// at word boundaries; line breaks and runs of spaces become one space.
 /// Without any match it starts at the beginning.
+[[nodiscard]] Snippet make_snippet(std::string_view text, const Marks& marks, std::size_t max_bytes = 240);
 [[nodiscard]] Snippet make_snippet(std::string_view text, const TermSet& terms, std::size_t max_bytes = 240);
 
 /// Same, but around a match at byte `match_offset` that the caller already
 /// found (for example where a phrase starts, see find_phrase).
+[[nodiscard]] Snippet make_snippet_at(std::string_view text, const Marks& marks, std::size_t match_offset,
+                                      std::size_t max_bytes = 240);
 [[nodiscard]] Snippet make_snippet_at(std::string_view text, const TermSet& terms, std::size_t match_offset,
                                       std::size_t max_bytes = 240);
 

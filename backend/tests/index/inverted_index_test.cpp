@@ -284,3 +284,43 @@ TEST(InvertedIndex, RemovedDocumentsDropOutOfPhraseMatches) {
 
     EXPECT_EQ(index.match_phrase("binary search"), (Ids{b}));
 }
+
+// ── Stems ───────────────────────────────────────────────────────────────────
+
+TEST(InvertedIndex, WordsAreFiledUnderTheirStemsToo) {
+    InvertedIndex index;
+    const DocId a = index.add_document("indexing notes");
+    const DocId b = index.add_document("two indexes");
+
+    // Exact words stay separate...
+    EXPECT_EQ(index.postings("indexing").size(), 1u);
+    EXPECT_EQ(index.postings("indexes").size(), 1u);
+    EXPECT_TRUE(index.postings("index").empty());
+    // ...and meet under their stem, at the same positions.
+    EXPECT_EQ(index.stem_postings("index"),
+              (std::vector<Posting>{{.doc = a, .positions = {0}}, {.doc = b, .positions = {1}}}));
+    EXPECT_EQ(index.document_length(a), 2u);  // stems add no words
+}
+
+TEST(InvertedIndex, StemsDoNotAppearInTheVocabulary) {
+    InvertedIndex index;
+    index.add_document("studies");
+
+    std::vector<std::string> terms;
+    index.for_each_term([&](std::string_view term, std::size_t) { terms.emplace_back(term); });
+
+    EXPECT_EQ(terms, (std::vector<std::string>{"studies"}));  // not "studi"
+    EXPECT_EQ(index.stem_postings("studi").size(), 1u);
+}
+
+TEST(InvertedIndex, RemovingADocumentRemovesItsStems) {
+    InvertedIndex index;
+    const DocId a = index.add_document("running");
+    const DocId b = index.add_document("runs");
+
+    index.remove_document(a);
+    EXPECT_EQ(index.stem_postings("run").size(), 1u);
+    index.remove_document(b);
+    EXPECT_TRUE(index.stem_postings("run").empty());
+}
+

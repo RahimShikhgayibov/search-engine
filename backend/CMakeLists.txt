@@ -54,6 +54,8 @@ add_library(search_core
     src/text/normalizer.cpp
     src/text/tokenizer.cpp
     src/text/unicode.cpp
+    src/text/english_stemmer.cpp
+    src/text/stemming.cpp
     src/ingest/document.cpp
     src/ingest/markdown.cpp
     src/ingest/pdf.cpp
@@ -98,6 +100,8 @@ if(SEARCH_BUILD_TESTS)
         tests/text/normalizer_test.cpp
         tests/text/tokenizer_test.cpp
         tests/text/unicode_test.cpp
+        tests/text/english_stemmer_test.cpp
+        tests/text/stemming_test.cpp
         tests/ingest/ingest_test.cpp
         tests/index/inverted_index_test.cpp
         tests/ranking/bm25_test.cpp
@@ -114,6 +118,8 @@ if(SEARCH_BUILD_TESTS)
     )
     target_link_libraries(search_core_tests PRIVATE search_core search_api GTest::gtest_main PkgConfig::HTTPLIB)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
+    # Where tests find their data files (e.g. the Snowball word list).
+    target_compile_definitions(search_core_tests PRIVATE SEARCH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
     include(GoogleTest)
     gtest_discover_tests(search_core_tests)
