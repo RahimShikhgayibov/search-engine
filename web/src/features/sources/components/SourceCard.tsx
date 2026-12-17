@@ -3,12 +3,14 @@
  *
  *   Study notes                                   ● Ready
  *   Obsidian vault · vault "Study" · 214 notes · added 16 Dec 2026
+ *   (an error in red, or a warning in amber, when there is one)
  *   [Search this source]  [Re-index]  [Delete]
  */
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Source } from '../../../api/types'
 import { SOURCE_KIND_LABEL } from '../../../shared/sourceLabels'
+import { sourceNotice, statusLabel } from '../sourceNotice'
 import { useDeleteSource, useReindexSource } from '../useSourceMutations'
 import styles from './SourceCard.module.css'
 
@@ -20,12 +22,6 @@ function countLabel(source: Source): string {
   return `${source.documentCount} ${noun}${source.documentCount === 1 ? '' : 's'}`
 }
 
-const STATUS_LABEL: Record<Source['status'], string> = {
-  indexing: 'Indexing…',
-  ready: 'Ready',
-  failed: 'Failed',
-}
-
 export function SourceCard({ source }: { source: Source }) {
   const reindex = useReindexSource()
   const remove = useDeleteSource()
@@ -34,14 +30,16 @@ export function SourceCard({ source }: { source: Source }) {
 
   const isBusy = source.status === 'indexing' || reindex.isPending || remove.isPending
   const actionError = reindex.error ?? remove.error
+  const notice = sourceNotice(source)
+  const statusClass = source.status === 'ready' && source.warning ? styles.warning : styles[source.status]
 
   return (
     <article className={styles.card} aria-busy={source.status === 'indexing'}>
       <div className={styles.top}>
         <h3 className={styles.name}>{source.name}</h3>
         {/* role="status": screen readers announce when indexing finishes. */}
-        <span className={`${styles.status} ${styles[source.status]}`} role="status">
-          {STATUS_LABEL[source.status]}
+        <span className={`${styles.status} ${statusClass}`} role="status">
+          {statusLabel(source)}
         </span>
       </div>
 
@@ -58,7 +56,13 @@ export function SourceCard({ source }: { source: Source }) {
         <span>added {dateFormat.format(new Date(source.createdAt))}</span>
       </p>
 
-      {source.status === 'failed' && source.error && <p className={styles.failure}>{source.error}</p>}
+      {notice?.tone === 'error' && <p className={styles.failure}>{notice.text}</p>}
+      {notice?.tone === 'warning' && (
+        <p className={styles.notice}>
+          <span aria-hidden="true">⚠ </span>
+          {notice.text}
+        </p>
+      )}
       {actionError && (
         <p className={styles.failure} role="alert">
           {actionError.message}

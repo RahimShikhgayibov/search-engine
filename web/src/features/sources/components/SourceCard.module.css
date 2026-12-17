@@ -57,6 +57,11 @@
   background: var(--danger-bg);
 }
 
+.warning {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.25;
@@ -88,6 +93,18 @@
   margin: 8px 0 0;
   font-size: 0.9rem;
   color: var(--danger);
+}
+
+/* A warning on a ready source (e.g. a scanned PDF): visible, but calmer
+   than an error. */
+.notice {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  color: var(--text);
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
 }
 
 .actions {

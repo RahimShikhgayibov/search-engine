@@ -19,7 +19,7 @@ import { findSource, newId, store, type MockDocument } from './store'
 
 const INDEXING_MS = 1500
 const CRAWL_MS = 2500
-const MAX_FILE_BYTES = 20 * 1024 * 1024
+const MAX_FILE_BYTES = 100 * 1024 * 1024
 export const MAX_PAGES_LIMIT = 500
 
 function copy(source: Source): Source {

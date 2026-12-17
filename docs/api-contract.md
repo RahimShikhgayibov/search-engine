@@ -166,6 +166,11 @@ Best suggestion first; an empty list is a valid answer.
 ```
 
 - `status`: `indexing` | `ready` | `failed`. When `failed`, `error` says why.
+- `warning` (optional, only when `ready`): something worth knowing, so
+  "Ready" is never silent about a problem. Files that could not be read, and
+  PDFs with (almost) no text (fewer than 3 words per page: likely scanned;
+  text recognition is not supported). If every file has no text, the source
+  is `failed` instead.
 - `documentCount` may grow while `indexing` (pages crawled so far).
 - The UI polls this endpoint every 2 s while any source is `indexing`.
 - Only `ready` sources are searched.
@@ -185,7 +190,7 @@ Best suggestion first; an empty list is a valid answer.
 - `obsidian`: accept `.md` only; skip `.obsidian/` and `.trash/` folders.
   Store each note's path **without** the vault folder (`SQL/Joins.md`).
   Parse front matter and turn `[[links]]` into plain text for indexing.
-- Max 20 MB per file (`413` above that).
+- Max 100 MB per file (`413` above that).
 - `400` when no supported file was sent.
 - Responds `202 Accepted` with the new `Source` (status `indexing`).
 

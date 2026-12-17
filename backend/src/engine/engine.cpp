@@ -57,7 +57,9 @@ std::optional<SourceKind> parse_source_kind(std::string_view text) {
 
 namespace {
 
-constexpr std::size_t kMaxFileBytes = 20 * 1024 * 1024;
+/// Big enough for textbooks full of pictures. Each file is read into memory
+/// whole, so there must be some limit.
+constexpr std::size_t kMaxFileBytes = std::size_t{100} * 1024 * 1024;
 constexpr int kMaxPagesLimit = 500;
 
 std::optional<SourceStatus> parse_status(std::string_view text) {
@@ -145,6 +147,38 @@ bool looks_like_http_url(std::string_view url) {
     return false;
 }
 
+/// "a.pdf" / "a.pdf, b.pdf" / "a.pdf, b.pdf, c.pdf and 4 more": a list
+/// short enough for one line in the UI.
+std::string list_names(const std::vector<std::string>& names) {
+    constexpr std::size_t kShown = 3;
+    std::string out;
+    for (std::size_t i = 0; i < names.size() && i < kShown; ++i) {
+        if (i > 0) out += ", ";
+        out += names[i];
+    }
+    if (names.size() > kShown) out += std::format(" and {} more", names.size() - kShown);
+    return out;
+}
+
+/// "1 file" / "2 files".
+std::string count_files(std::size_t n) { return std::format("{} file{}", n, n == 1 ? "" : "s"); }
+
+/// A PDF "has (almost) no text" when there is close to nothing to search in
+/// it: fewer than 3 words per page on average. A scanned PDF is pictures of
+/// pages; at most a page number or a scanner app's name comes out as text.
+/// This is a guess, not a proof: a PDF of pictures with one-word captions is
+/// flagged too, which is still true to say (there is little to search).
+/// (Other files are never flagged: an empty note is simply empty, which is
+/// normal in an Obsidian vault.)
+bool looks_scanned(const ingest::ExtractedDocument& doc, std::size_t body_words) {
+    if (doc.type != ingest::DocumentType::pdf) return false;
+    const std::size_t pages = std::max<std::size_t>(1, doc.page_starts.size());
+    return body_words < 3 * pages;
+}
+
+/// Number of words in a text, counted the way the index counts them.
+std::size_t word_count(std::string_view text) { return text::tokenize(text).size(); }
+
 /// One document as the engine keeps it.
 struct StoredDocument {
     std::string id;         ///< "d17": the id the API and the frontend use
@@ -154,6 +188,7 @@ struct StoredDocument {
     std::string url;        ///< web pages
     std::string original;   ///< original file's name in files/ ("" for web pages)
     index::DocId doc = 0;   ///< internal id in the index; rebuilt on every start
+    std::size_t body_words = 0;  ///< only while indexing: words outside the title
 };
 
 /// One file waiting to be (re)read by the background thread.
@@ -275,6 +310,7 @@ struct Engine::State {
             j["sources"].push_back({
                 {"id", s.id}, {"name", s.name}, {"kind", to_string(s.kind)}, {"status", to_string(s.status)},
                 {"documentCount", s.document_count}, {"createdAt", s.created_at}, {"error", s.error},
+                {"warning", s.warning},
                 {"url", s.url}, {"maxPages", s.max_pages}, {"vaultName", s.vault_name},
             });
         }
@@ -312,6 +348,7 @@ struct Engine::State {
             s.document_count = js.value("documentCount", std::size_t{0});
             s.created_at = js.value("createdAt", "");
             s.error = js.value("error", "");
+            s.warning = js.value("warning", "");
             s.url = js.value("url", "");
             s.max_pages = js.value("maxPages", 0);
             s.vault_name = js.value("vaultName", "");
@@ -360,6 +397,7 @@ void Engine::State::index_files(const std::string& source_id, std::uint64_t gene
                                 const std::vector<PendingFile>& files) {
     State& state = *this;
     std::vector<StoredDocument> ready;
+    std::vector<std::string> unreadable;  // file names
     std::string first_error;
 
     for (const PendingFile& file : files) {
@@ -369,10 +407,12 @@ void Engine::State::index_files(const std::string& source_id, std::uint64_t gene
             doc.id = file.document_id;
             doc.source_id = source_id;
             doc.data = ingest::extract(file.path, bytes);
+            doc.body_words = word_count(doc.data.plain);  // here, outside the lock
             doc.path = file.path;
             doc.original = file.original;
             ready.push_back(std::move(doc));
         } catch (const std::exception& e) {
+            unreadable.push_back(file.path);
             if (first_error.empty()) first_error = e.what();
         }
     }
@@ -383,16 +423,41 @@ void Engine::State::index_files(const std::string& source_id, std::uint64_t gene
         return;  // deleted or re-indexed meanwhile: this result is outdated
     }
     state.remove_documents_of(source_id);
+    std::size_t searchable = 0;
+    std::vector<std::string> scanned;  // file names
     for (StoredDocument& doc : ready) {
+        if (looks_scanned(doc.data, doc.body_words)) {
+            scanned.push_back(doc.path);
+        } else {
+            ++searchable;
+        }
         state.add_document(std::move(doc));
     }
     source->document_count = ready.size();
-    if (ready.empty()) {
+
+    // Say clearly what went wrong instead of a silent "Ready".
+    std::string warning;
+    if (!scanned.empty()) {
+        const bool one = scanned.size() == 1;
+        warning = std::format("{} PDF{} {} (almost) no text to search (scanned pages? Text recognition is "
+                              "not supported yet): {}.",
+                              scanned.size(), one ? "" : "s", one ? "has" : "have", list_names(scanned));
+    }
+    if (!unreadable.empty()) {
+        if (!warning.empty()) warning += ' ';
+        warning += std::format("{} could not be read: {} ({}).", count_files(unreadable.size()),
+                               list_names(unreadable), first_error);
+    }
+
+    if (searchable == 0) {
         source->status = SourceStatus::failed;
-        source->error = "None of the files could be read. " + first_error;
+        source->error = ready.empty() ? "None of the files could be read. " + first_error
+                                      : "No text found to search. " + warning;
+        source->warning.clear();
     } else {
         source->status = SourceStatus::ready;
         source->error.clear();
+        source->warning = warning;
     }
     state.save_documents(source_id);
     state.save_state();
@@ -448,6 +513,7 @@ void Engine::State::crawl_site(const std::string& source_id, std::uint64_t gener
         source->status = SourceStatus::ready;
         source->error.clear();
     }
+    source->warning.clear();  // websites have no warnings (yet)
     state.save_documents(source_id);
     state.save_state();
 }
@@ -481,7 +547,7 @@ Source Engine::add_upload(const std::string& name, SourceKind kind, const std::s
     }
     for (const UploadedFile& file : files) {
         if (file.bytes.size() > kMaxFileBytes) {
-            throw EngineError(413, "File too large (max 20 MB): " + file.path);
+            throw EngineError(413, "File too large (max 100 MB): " + file.path);
         }
     }
 

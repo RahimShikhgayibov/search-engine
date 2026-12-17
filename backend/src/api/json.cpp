@@ -12,6 +12,7 @@ json to_json(const engine::Source& source) {
         {"createdAt", source.created_at},
     };
     if (source.status == engine::SourceStatus::failed && !source.error.empty()) j["error"] = source.error;
+    if (source.status == engine::SourceStatus::ready && !source.warning.empty()) j["warning"] = source.warning;
     if (source.kind == engine::SourceKind::website) {
         j["url"] = source.url;
         j["maxPages"] = source.max_pages;

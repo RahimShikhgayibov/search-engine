@@ -70,7 +70,7 @@ export function FilesForm() {
         <span>
           Drop files here or <span className={styles.pickLink}>choose files</span>
         </span>
-        <span className={styles.help}>PDF, TXT, MD · up to 20 MB each</span>
+        <span className={styles.help}>PDF, TXT, MD · up to 100 MB each</span>
       </label>
 
       {files.length > 0 && (
@@ -83,7 +83,7 @@ export function FilesForm() {
             ))}
             {skipped.map((file) => (
               <li key={`${file.name}:${file.size}`}>
-                {file.name}: skipped (not PDF/TXT/MD, or over 20 MB)
+                {file.name}: skipped (not PDF/TXT/MD, or over 100 MB)
               </li>
             ))}
           </ul>

@@ -3,7 +3,8 @@
  * here keeps uploads small (a vault folder can hold images, PDFs, settings).
  */
 
-export const MAX_FILE_BYTES = 20 * 1024 * 1024
+/** Same limit as the backend: big enough for textbooks full of pictures. */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024
 export const FILE_ACCEPT = '.pdf,.txt,.md'
 
 /** Anything with a name and, for folder picks, a path inside the folder. */
