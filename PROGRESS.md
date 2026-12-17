@@ -47,7 +47,7 @@ Each step builds on the previous one. The contract in
 | 6    | Fuzzy matching: Levenshtein distance over the trie — **done** | typo-tolerant search             |
 | 7    | Trie over the vocabulary — **done**                        | `/api/suggest`                   |
 | 8    | Closest vocabulary word for a query — **done**             | `didYouMean`                     |
-| 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo; maybe a separate service, decided then) | `/api/sources/website` |
+| 9    | Crawler: BFS over links, same host, `robots.txt`, rate limit, `maxPages`, HTML -> text (libcurl + gumbo, in the same C++ process) — **done** | `/api/sources/website` |
 | 10   | Score explanation per result (part of step 5) — **done**   | "Show scoring" panel             |
 | 11   | HTTP API matching the contract (cpp-httplib + nlohmann/json, CORS, UTF-8 -> UTF-16 offsets) | Phase 7: switch off the mock     |
 
@@ -176,6 +176,18 @@ and cites them.
   `şəhər`, not `seher`.
 - **Suggestions** complete only the last word, most common words first,
   and return the whole query (`binary se` -> `binary search`).
+- **Crawler** (step 9): breadth-first, one host and the start page's
+  folder only (`https://a.org/docs/` -> `/docs/...`), never the same URL
+  twice, robots.txt respected (own group or `*`, longest rule wins,
+  `*` and `$` patterns, Crawl-delay up to 10 s), 500 ms pause between
+  requests, HTML only, `noindex` pages not indexed, `nofollow` pages'
+  links not followed, menu (`<nav>`) text skipped but its links used.
+  Kept in the same C++ process (decided at step 9): one service is
+  simpler to run; it is isolated behind `CrawlFunction` if it ever needs
+  to move out.
+- **Tested against a real local website**: the crawler tests start a
+  small cpp-httplib server, so the whole crawl (robots.txt, redirects,
+  404s, non-HTML) runs for real without the internet.
 - **The crawler is plugged in** (`CrawlFunction`), so engine tests use a
   fake one and need no network.
 - **CI**: GitHub Actions runs backend tests (ASan/UBSan build,
@@ -284,3 +296,12 @@ and cites them.
 - Index: `for_each_term`, `display_form`.
 - 20 new tests (115 total), including a check that the trie search finds
   exactly what brute-force Levenshtein finds.
+
+### 2026-12-17 · Backend step 9: crawler
+- `search::crawl`: `parse_url`/`resolve_url`/`directory_of` (libcurl URL
+  API), `RobotsRules`, `parse_html` (gumbo), `fetch` (libcurl),
+  `Crawler::crawl`.
+- The tests found 3 bugs before merge: robots.txt was fetched without
+  the port (so its rules were ignored on non-default ports), host names
+  were compared case-sensitively, and blocks produced extra blank lines.
+- 21 new tests (136 total).
