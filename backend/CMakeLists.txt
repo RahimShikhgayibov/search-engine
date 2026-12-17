@@ -69,6 +69,8 @@ add_library(search_core
     src/crawl/html.cpp
     src/crawl/fetch.cpp
     src/crawl/crawler.cpp
+    src/watch/folder_scan.cpp
+    src/watch/folder_watcher.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
 target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER PkgConfig::CURL PkgConfig::GUMBO nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
@@ -106,6 +108,8 @@ if(SEARCH_BUILD_TESTS)
         tests/crawl/crawl_units_test.cpp
         tests/crawl/crawler_test.cpp
         tests/api/api_test.cpp
+        tests/watch/folder_scan_test.cpp
+        tests/watch/folder_watcher_test.cpp
     )
     target_link_libraries(search_core_tests PRIVATE search_core search_api GTest::gtest_main PkgConfig::HTTPLIB)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
