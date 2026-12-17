@@ -72,6 +72,14 @@ public:
     /// Ranking (BM25, step 3) uses it: a match in a short text counts more.
     [[nodiscard]] std::uint32_t document_length(DocId doc) const;
 
+    /// Average number of words per document (0 when the index is empty).
+    /// BM25 compares each document's length with this.
+    [[nodiscard]] double average_document_length() const;
+
+    /// In how many documents a term appears ("document frequency", df).
+    /// Rare terms (small df) are worth more in ranking than common ones.
+    [[nodiscard]] std::size_t document_frequency(std::string_view term) const { return postings(term).size(); }
+
     /// Documents currently in the index.
     [[nodiscard]] std::size_t document_count() const { return live_documents_; }
 
@@ -99,6 +107,7 @@ private:
     std::unordered_map<std::string, std::vector<Posting>, StringHash, std::equal_to<>> postings_;
     std::vector<DocumentInfo> documents_;  // indexed by DocId
     std::size_t live_documents_ = 0;
+    std::uint64_t total_length_ = 0;  // sum of the lengths of live documents
 };
 
 }  // namespace search::index
