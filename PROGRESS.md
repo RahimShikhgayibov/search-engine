@@ -63,7 +63,7 @@ when CI is green.
 |-------|-----------------------------------------------------------------|---------|
 | 1     | Title boost: a query word in the title adds `boost × idf`       | Done    |
 | 1     | Phrase search: `"binary search"` checks word positions          | Done    |
-| 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Planned |
+| 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Planned |
 | 2     | Obsidian live sync: watch a local folder with `inotify`         | Planned |
 | 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
@@ -74,11 +74,8 @@ when CI is green.
   retrieval half; an LLM writes the answer from the top results and cites
   them.
 - **Stemming** for Azerbaijani and English (`şəhərdir` -> `şəhər`).
-- **Phrase search** (`"binary search"`): positions are already stored.
-- **Damerau-Levenshtein** so a swap of two letters is one typo.
 - **Posting-list compression** (delta + varint) and an on-disk index
   (`mmap`) for very large collections.
-- **Title boost** in BM25 (a match in the title worth more).
 - **Docker image** for one-command deployment.
 
 ## Decisions
@@ -193,8 +190,8 @@ when CI is green.
   with weight 1/(1+edits) so exact matches always win. Known words are
   never "corrected". Search over the vocabulary trie shares one DP row
   per trie node and skips branches whose best value already exceeds N.
-  Plain Levenshtein: a swap of two letters costs 2 (Damerau would make
-  it 1; possible upgrade).
+  Since stage 1: Damerau-Levenshtein (optimal string alignment), so a
+  swap of two neighbouring letters costs 1.
 - **Vocabulary trie** is rebuilt lazily: only when a search or suggestion
   needs it and the index has changed (an `index_version` counter).
 - **Display forms**: the index remembers how each term was first written
@@ -384,4 +381,15 @@ when CI is green.
   the sorted positions).
 - Phrase words are scored like other words but never typo-guessed;
   did-you-mean keeps the quotes. The snippet starts at the phrase.
+
+### 2026-12-17 · Stage 1: Damerau-Levenshtein
+- `damerau_levenshtein` (optimal string alignment): a swap of two
+  neighbouring letters is one edit (`sehre` -> `seher` = 1). Three DP rows
+  instead of one: a swap looks two rows back.
+- The trie search does the same: each frame also carries its parent's row
+  and its last letter. Pruning stays valid (a swap costs at least the row
+  above's minimum).
+- A randomized test (300 words, 200 queries, distances 0–2) checks that the
+  trie finds exactly what comparing every word finds, with the same
+  distances.
 

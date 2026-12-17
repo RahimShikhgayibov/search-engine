@@ -110,19 +110,27 @@ std::vector<Vocabulary::Entry> Vocabulary::within(std::string_view word, std::si
     // parent's row. All words below a node share that prefix, so its row is
     // computed once for all of them.
     //
+    // The distance is Damerau-Levenshtein (a swap of two neighbouring letters
+    // is one edit), which looks two rows back. So each frame also carries its
+    // parent's row and its own last letter: for a child with letter c,
+    //   word = ...p c   (p = frame's letter)   target = ...c p
+    // is a swap, worth grandparent_row[j-2] + 1.
+    //
     // Pruning: if the smallest number in a row is already > max_distance,
     // no word below this node can get closer (rows never shrink below their
-    // minimum), so the whole branch is skipped. That is what makes this fast.
+    // minimum; a swap also costs at least the row above's minimum), so the
+    // whole branch is skipped. That is what makes this fast.
     struct Frame {
         std::size_t node;
         std::u32string word;
         std::vector<std::size_t> row;
+        std::vector<std::size_t> parent_row;  ///< empty at the root
     };
     std::vector<std::size_t> first_row(target.size() + 1);
     std::iota(first_row.begin(), first_row.end(), std::size_t{0});
 
     std::vector<Entry> found;
-    std::vector<Frame> stack{{0, U"", std::move(first_row)}};
+    std::vector<Frame> stack{{0, U"", std::move(first_row), {}}};
     while (!stack.empty()) {
         Frame frame = std::move(stack.back());
         stack.pop_back();
@@ -133,6 +141,11 @@ std::vector<Vocabulary::Entry> Vocabulary::within(std::string_view word, std::si
             for (std::size_t j = 1; j <= target.size(); ++j) {
                 const std::size_t replace = frame.row[j - 1] + (target[j - 1] == letter ? 0 : 1);
                 row[j] = std::min({frame.row[j] + 1, row[j - 1] + 1, replace});
+                const bool swapped = !frame.word.empty() && j > 1 && letter == target[j - 2] &&
+                                     frame.word.back() == target[j - 1];
+                if (swapped) {
+                    row[j] = std::min(row[j], frame.parent_row[j - 2] + 1);
+                }
             }
 
             std::u32string word_here = frame.word + letter;
@@ -142,7 +155,7 @@ std::vector<Vocabulary::Entry> Vocabulary::within(std::string_view word, std::si
                                       .distance = row.back()});
             }
             if (*std::min_element(row.begin(), row.end()) <= max_distance) {
-                stack.push_back(Frame{next, std::move(word_here), std::move(row)});
+                stack.push_back(Frame{next, std::move(word_here), std::move(row), frame.row});
             }
         }
     }
