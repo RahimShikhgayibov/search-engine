@@ -40,9 +40,9 @@ Each step builds on the previous one. The contract in
 | Step | Build                                                      | Feeds this UI feature            |
 |------|------------------------------------------------------------|----------------------------------|
 | 1    | Tokenizer: text -> folded words (Azerbaijani-aware) — **done** | everything                       |
-| 2    | Inverted index: word -> documents (+ positions), AND/OR matching — **in review** | `/api/search`, `highlights`      |
-| 3    | Ranking: BM25 (TF-IDF's successor), per-term score breakdown — **in review** | `score`, sort order, `explanation` |
-| 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) | `/api/sources/upload` |
+| 2    | Inverted index: word -> documents (+ positions), AND/OR matching — **done** | `/api/search`, `highlights`      |
+| 3    | Ranking: BM25 (TF-IDF's successor), per-term score breakdown — **done** | `score`, sort order, `explanation` |
+| 4    | Ingestion: TXT, Markdown/Obsidian (front matter, `[[links]]`), PDF text per page with Poppler (a library is fine: parsing is not the algorithm) — **done** | `/api/sources/upload` |
 | 5    | Background indexing + sources storage (status, counts)     | Sources page, polling            |
 | 6    | Fuzzy matching: Levenshtein distance                       | typo-tolerant search             |
 | 7    | Trie over the vocabulary                                   | `/api/suggest`                   |
@@ -139,6 +139,12 @@ and cites them.
   over posting lists; `partial_sort` for top-k; ties by doc id (stable
   order). Each result keeps per-term contributions (tf, idf, value) that
   sum to the score: this feeds the "Show scoring" panel.
+- **Ingestion** (step 4): every document keeps two texts. `content` is
+  what the viewer shows (Markdown as written); `plain` is what is indexed
+  and cut into snippets (Markdown syntax, front matter and `[[link]]`
+  brackets removed). PDFs: Poppler, one text with page start offsets so a
+  match can say "page 4". All text is sanitized to valid UTF-8 (broken
+  bytes -> U+FFFD, CRLF -> LF, BOM dropped), because JSON requires it.
 - **CI**: GitHub Actions runs backend tests (sanitizer build + release
   build) and web tests/lint/build on every PR.
 - **Mock dev helpers**: `!error` makes search fail; typos like `fuzy`,
@@ -205,16 +211,25 @@ and cites them.
 - 16 GoogleTest tests; clean under ASan + UBSan and `-Werror`.
 - Contract: highlight offsets are UTF-16 code units.
 
-### 2026-12-17 · Backend step 2: inverted index (PR open, waiting for review)
+### 2026-12-17 · Backend step 2: inverted index (merged, PR #12)
 - `search::index::InvertedIndex`: `add_document(text)` -> `DocId`,
   `remove_document(id)`, `postings(term)`, `match_all(query)` (AND),
   `match_any(query)` (OR), `document_length(id)`, counts.
 - Lookups by `string_view` without copying (transparent hash).
 - 17 new tests (33 total), clean under ASan + UBSan and `-Werror`.
 
-### 2026-12-17 · Backend step 3: BM25 ranking (stacked PR on step 2, waiting for review)
+### 2026-12-17 · Backend step 3: BM25 ranking (merged, PR #13)
 - `search::ranking::Bm25Ranker(index).rank(query, limit)` -> scored
   documents, best first, with per-term contributions.
 - Index additions: `average_document_length()`, `document_frequency(term)`.
 - 13 new tests (46 total): exact numbers checked by hand, plus one test per
   BM25 idea (rare words, repetitions with saturation, short vs long texts).
+
+### 2026-12-17 · Backend step 4: ingestion
+- Rahim gave full permission to finish the backend and merge each step
+  once CI is green, with a full step-by-step explanation at the end.
+- `search::ingest::extract(path, bytes)`: TXT, Markdown/Obsidian (front
+  matter `title:`, wiki links, embeds, tags, lists, code fences), PDF via
+  Poppler with page offsets.
+- `search::text::sanitize_utf8`, `utf16_length`, `align_to_char_start`.
+- 21 new tests (67 total); PDFs are generated in memory by a test helper.

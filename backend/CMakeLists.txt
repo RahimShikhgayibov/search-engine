@@ -30,16 +30,22 @@ endif()
 # normalization). Installed from the system package manager.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc)
+# Poppler: reads the text out of PDF files.
+pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-cpp)
 
 # ── Core library: the search engine itself ──────────────────────────────────
 add_library(search_core
     src/text/normalizer.cpp
     src/text/tokenizer.cpp
+    src/text/unicode.cpp
+    src/ingest/document.cpp
+    src/ingest/markdown.cpp
+    src/ingest/pdf.cpp
     src/index/inverted_index.cpp
     src/ranking/bm25.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
-target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC)
+target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER)
 target_compile_options(search_core PRIVATE ${SEARCH_WARNINGS})
 
 # ── Tests ───────────────────────────────────────────────────────────────────
@@ -50,6 +56,8 @@ if(SEARCH_BUILD_TESTS)
     add_executable(search_core_tests
         tests/text/normalizer_test.cpp
         tests/text/tokenizer_test.cpp
+        tests/text/unicode_test.cpp
+        tests/ingest/ingest_test.cpp
         tests/index/inverted_index_test.cpp
         tests/ranking/bm25_test.cpp
     )
