@@ -43,6 +43,11 @@ pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-cpp)
 find_package(nlohmann_json 3 REQUIRED)
 # Threads: the background indexing thread.
 find_package(Threads REQUIRED)
+# libcurl: downloads web pages (crawler). gumbo: parses HTML like a browser.
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(GUMBO REQUIRED IMPORTED_TARGET gumbo)
+# cpp-httplib: the HTTP server (API, and a local test site for the crawler).
+pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 
 # ── Core library: the search engine itself ──────────────────────────────────
 add_library(search_core
@@ -58,9 +63,14 @@ add_library(search_core
     src/engine/highlighting.cpp
     src/fuzzy/levenshtein.cpp
     src/fuzzy/vocabulary.cpp
+    src/crawl/url.cpp
+    src/crawl/robots.cpp
+    src/crawl/html.cpp
+    src/crawl/fetch.cpp
+    src/crawl/crawler.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
-target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
+target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER PkgConfig::CURL PkgConfig::GUMBO nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
 target_compile_options(search_core PRIVATE ${SEARCH_WARNINGS})
 
 # ── Tests ───────────────────────────────────────────────────────────────────
@@ -78,8 +88,10 @@ if(SEARCH_BUILD_TESTS)
         tests/engine/highlighting_test.cpp
         tests/engine/engine_test.cpp
         tests/fuzzy/fuzzy_test.cpp
+        tests/crawl/crawl_units_test.cpp
+        tests/crawl/crawler_test.cpp
     )
-    target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main)
+    target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main PkgConfig::HTTPLIB)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
 
     include(GoogleTest)
