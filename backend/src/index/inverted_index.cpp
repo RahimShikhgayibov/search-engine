@@ -1,0 +1,182 @@
+#include "search/index/inverted_index.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
+#include <unordered_set>
+
+#include "search/text/tokenizer.hpp"
+
+namespace search::index {
+
+namespace {
+
+/// Shared empty list, so postings() can return a reference even for
+/// unknown terms (no allocation, no copying).
+const std::vector<Posting> kNoPostings;
+
+/// Finds the posting of `doc` in a list sorted by doc id (binary search).
+std::vector<Posting>::iterator find_posting(std::vector<Posting>& list, DocId doc) {
+    auto it = std::lower_bound(list.begin(), list.end(), doc,
+                               [](const Posting& posting, DocId id) { return posting.doc < id; });
+    return (it != list.end() && it->doc == doc) ? it : list.end();
+}
+
+/// AND of two sorted lists with two pointers: walk both at once and keep
+/// what appears in both. O(a + b), no extra memory besides the result.
+///
+///   a: 1 3 5 8      b: 3 4 8 9      ->  3 8
+std::vector<DocId> intersect(const std::vector<DocId>& a, const std::vector<DocId>& b) {
+    std::vector<DocId> result;
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i] < b[j]) {
+            ++i;
+        } else if (b[j] < a[i]) {
+            ++j;
+        } else {
+            result.push_back(a[i]);
+            ++i;
+            ++j;
+        }
+    }
+    return result;
+}
+
+std::vector<DocId> doc_ids(const std::vector<Posting>& list) {
+    std::vector<DocId> ids;
+    ids.reserve(list.size());
+    for (const Posting& posting : list) {
+        ids.push_back(posting.doc);
+    }
+    return ids;
+}
+
+}  // namespace
+
+DocId InvertedIndex::add_document(std::string_view text) {
+    if (documents_.size() >= std::numeric_limits<DocId>::max()) {
+        throw std::length_error("InvertedIndex: too many documents");
+    }
+    const auto doc = static_cast<DocId>(documents_.size());
+    const auto tokens = text::tokenize(text);
+
+    DocumentInfo info;
+    info.length = static_cast<std::uint32_t>(tokens.size());
+    info.alive = true;
+
+    for (const text::Token& token : tokens) {
+        std::vector<Posting>& list = postings_[token.term];
+
+        // This document has the newest (largest) id, so if it already has a
+        // posting for this term, it is the LAST one in the list. Checking
+        // the back is enough: no search, and the list stays sorted.
+        if (list.empty() || list.back().doc != doc) {
+            list.push_back(Posting{.doc = doc, .positions = {}});
+            info.terms.push_back(token.term);  // first time we see this term here
+        }
+        // Tokens come in text order, so positions are appended ascending.
+        list.back().positions.push_back(static_cast<std::uint32_t>(token.position));
+    }
+
+    documents_.push_back(std::move(info));
+    ++live_documents_;
+    return doc;
+}
+
+bool InvertedIndex::remove_document(DocId doc) {
+    if (doc >= documents_.size() || !documents_[doc].alive) {
+        return false;
+    }
+    DocumentInfo& info = documents_[doc];
+
+    // Only the document's own terms need touching, not the whole index.
+    for (const std::string& term : info.terms) {
+        auto entry = postings_.find(term);
+        if (entry == postings_.end()) {
+            continue;
+        }
+        std::vector<Posting>& list = entry->second;
+        if (auto it = find_posting(list, doc); it != list.end()) {
+            list.erase(it);  // erase keeps the remaining list sorted
+        }
+        if (list.empty()) {
+            postings_.erase(entry);  // invariant: no empty posting lists
+        }
+    }
+
+    info = DocumentInfo{};  // frees its term list; alive = false
+    --live_documents_;
+    return true;
+}
+
+const std::vector<Posting>& InvertedIndex::postings(std::string_view term) const {
+    // Thanks to StringHash + std::equal_to<>, find() takes the string_view
+    // directly. A plain unordered_map<std::string, ...> would build a
+    // temporary std::string on every lookup.
+    auto entry = postings_.find(term);
+    return entry == postings_.end() ? kNoPostings : entry->second;
+}
+
+std::vector<std::string> InvertedIndex::query_terms(std::string_view query) {
+    std::vector<std::string> terms;
+    std::unordered_set<std::string> seen;
+    for (const text::Token& token : text::tokenize(query)) {
+        // "search search" is the same as "search".
+        if (seen.insert(token.term).second) {
+            terms.push_back(token.term);
+        }
+    }
+    return terms;
+}
+
+std::vector<DocId> InvertedIndex::match_all(std::string_view query) const {
+    const std::vector<std::string> terms = query_terms(query);
+    if (terms.empty()) {
+        return {};
+    }
+
+    // Collect the posting lists and sort them shortest first. Intersecting
+    // the rarest word first keeps the running result small, so every next
+    // step is cheaper; and if any word is unknown, we stop at once.
+    std::vector<const std::vector<Posting>*> lists;
+    lists.reserve(terms.size());
+    for (const std::string& term : terms) {
+        const std::vector<Posting>& list = postings(term);
+        if (list.empty()) {
+            return {};  // one word appears nowhere: no document has them all
+        }
+        lists.push_back(&list);
+    }
+    std::sort(lists.begin(), lists.end(), [](const auto* a, const auto* b) { return a->size() < b->size(); });
+
+    std::vector<DocId> result = doc_ids(*lists.front());
+    for (std::size_t k = 1; k < lists.size() && !result.empty(); ++k) {
+        result = intersect(result, doc_ids(*lists[k]));
+    }
+    return result;
+}
+
+std::vector<DocId> InvertedIndex::match_any(std::string_view query) const {
+    std::vector<DocId> result;
+    for (const std::string& term : query_terms(query)) {
+        const std::vector<DocId> ids = doc_ids(postings(term));
+        std::vector<DocId> merged;
+        merged.reserve(result.size() + ids.size());
+        // Both lists are sorted, so a merge (like in merge sort) gives a
+        // sorted union; set_union also drops the duplicates.
+        std::set_union(result.begin(), result.end(), ids.begin(), ids.end(), std::back_inserter(merged));
+        result = std::move(merged);
+    }
+    return result;
+}
+
+std::uint32_t InvertedIndex::document_length(DocId doc) const {
+    if (doc >= documents_.size() || !documents_[doc].alive) {
+        return 0;
+    }
+    return documents_[doc].length;
+}
+
+}  // namespace search::index

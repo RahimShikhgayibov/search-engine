@@ -35,6 +35,7 @@ pkg_check_modules(UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc)
 add_library(search_core
     src/text/normalizer.cpp
     src/text/tokenizer.cpp
+    src/index/inverted_index.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
 target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC)
@@ -48,6 +49,7 @@ if(SEARCH_BUILD_TESTS)
     add_executable(search_core_tests
         tests/text/normalizer_test.cpp
         tests/text/tokenizer_test.cpp
+        tests/index/inverted_index_test.cpp
     )
     target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})
