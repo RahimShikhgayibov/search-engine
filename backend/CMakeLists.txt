@@ -12,6 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # for editors and clang-tidy
 
 option(SEARCH_BUILD_TESTS "Build the unit tests" ON)
 option(SEARCH_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+option(SEARCH_TSAN "Build with ThreadSanitizer (finds data races between threads)" OFF)
 
 # Strict warnings, treated as errors: small mistakes (narrowing conversions,
 # shadowed names, unused values) stop the build instead of hiding.
@@ -25,6 +26,12 @@ if(SEARCH_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
+# ThreadSanitizer can't be combined with AddressSanitizer: a separate build.
+if(SEARCH_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+endif()
+
 # ── Dependencies ────────────────────────────────────────────────────────────
 # utf8proc: small, well-known C library for Unicode (decoding, categories,
 # normalization). Installed from the system package manager.
@@ -32,6 +39,10 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc)
 # Poppler: reads the text out of PDF files.
 pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-cpp)
+# nlohmann/json: reading and writing JSON (storage on disk, later the API).
+find_package(nlohmann_json 3 REQUIRED)
+# Threads: the background indexing thread.
+find_package(Threads REQUIRED)
 
 # ── Core library: the search engine itself ──────────────────────────────────
 add_library(search_core
@@ -43,9 +54,11 @@ add_library(search_core
     src/ingest/pdf.cpp
     src/index/inverted_index.cpp
     src/ranking/bm25.cpp
+    src/engine/engine.cpp
+    src/engine/highlighting.cpp
 )
 target_include_directories(search_core PUBLIC include PRIVATE src)
-target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER)
+target_link_libraries(search_core PRIVATE PkgConfig::UTF8PROC PkgConfig::POPPLER nlohmann_json::nlohmann_json PUBLIC Threads::Threads)
 target_compile_options(search_core PRIVATE ${SEARCH_WARNINGS})
 
 # ── Tests ───────────────────────────────────────────────────────────────────
@@ -60,6 +73,8 @@ if(SEARCH_BUILD_TESTS)
         tests/ingest/ingest_test.cpp
         tests/index/inverted_index_test.cpp
         tests/ranking/bm25_test.cpp
+        tests/engine/highlighting_test.cpp
+        tests/engine/engine_test.cpp
     )
     target_link_libraries(search_core_tests PRIVATE search_core GTest::gtest_main)
     target_compile_options(search_core_tests PRIVATE ${SEARCH_WARNINGS})

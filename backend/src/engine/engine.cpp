@@ -1,0 +1,744 @@
+#include "search/engine/engine.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <format>
+#include <fstream>
+#include <mutex>
+#include <shared_mutex>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+#include <nlohmann/json.hpp>
+
+#include "search/engine/highlighting.hpp"
+#include "search/index/inverted_index.hpp"
+#include "search/ingest/document.hpp"
+#include "search/text/tokenizer.hpp"
+#include "search/text/unicode.hpp"
+#include "worker.hpp"
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace search::engine {
+
+// ── Small enum helpers ──────────────────────────────────────────────────────
+
+const char* to_string(SourceKind kind) {
+    switch (kind) {
+        case SourceKind::files: return "files";
+        case SourceKind::obsidian: return "obsidian";
+        case SourceKind::website: return "website";
+    }
+    return "files";
+}
+
+const char* to_string(SourceStatus status) {
+    switch (status) {
+        case SourceStatus::indexing: return "indexing";
+        case SourceStatus::ready: return "ready";
+        case SourceStatus::failed: return "failed";
+    }
+    return "failed";
+}
+
+std::optional<SourceKind> parse_source_kind(std::string_view text) {
+    if (text == "files") return SourceKind::files;
+    if (text == "obsidian") return SourceKind::obsidian;
+    if (text == "website") return SourceKind::website;
+    return std::nullopt;
+}
+
+namespace {
+
+constexpr std::size_t kMaxFileBytes = 20 * 1024 * 1024;
+constexpr int kMaxPagesLimit = 500;
+
+std::optional<SourceStatus> parse_status(std::string_view text) {
+    if (text == "indexing") return SourceStatus::indexing;
+    if (text == "ready") return SourceStatus::ready;
+    if (text == "failed") return SourceStatus::failed;
+    return std::nullopt;
+}
+
+std::optional<ingest::DocumentType> parse_document_type(std::string_view text) {
+    if (text == "pdf") return ingest::DocumentType::pdf;
+    if (text == "text") return ingest::DocumentType::text;
+    if (text == "markdown") return ingest::DocumentType::markdown;
+    if (text == "web") return ingest::DocumentType::web;
+    return std::nullopt;
+}
+
+std::string now_iso() {
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    return std::format("{:%FT%TZ}", now);
+}
+
+std::string trim(std::string_view s) {
+    const auto first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return "";
+    const auto last = s.find_last_not_of(" \t\r\n");
+    return std::string(s.substr(first, last - first + 1));
+}
+
+/// The distinct folded words of a query, in the order typed.
+std::vector<std::string> query_words(std::string_view q) {
+    std::vector<std::string> words;
+    std::unordered_set<std::string> seen;
+    for (const text::Token& token : text::tokenize(q)) {
+        if (seen.insert(token.term).second) words.push_back(token.term);
+    }
+    return words;
+}
+
+/// Writes a file so it is never half-written: write a temporary file next
+/// to it, then rename. A rename on the same disk is atomic, so a crash
+/// leaves either the old file or the new one, never a broken mix.
+void write_atomic(const fs::path& path, std::string_view data) {
+    const fs::path tmp = path.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) throw std::runtime_error("cannot write " + tmp.string());
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out) throw std::runtime_error("cannot write " + tmp.string());
+    }
+    fs::rename(tmp, path);
+}
+
+std::string read_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + path.string());
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+std::string lowercase_extension(std::string_view path) {
+    const auto dot = path.find_last_of('.');
+    if (dot == std::string_view::npos) return "";
+    std::string ext(path.substr(dot));
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
+/// "Study/SQL/Joins.md" -> "Study" (empty when there is no folder).
+std::string root_folder(std::string_view path) {
+    const auto slash = path.find('/');
+    return slash == std::string_view::npos ? "" : std::string(path.substr(0, slash));
+}
+
+bool has_hidden_obsidian_folder(std::string_view path) {
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        auto end = path.find('/', start);
+        if (end == std::string_view::npos) end = path.size();
+        const auto part = path.substr(start, end - start);
+        if (part == ".obsidian" || part == ".trash") return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+bool looks_like_http_url(std::string_view url) {
+    for (std::string_view scheme : {"http://", "https://"}) {
+        if (url.starts_with(scheme)) {
+            const auto host = url.substr(scheme.size());
+            return !host.empty() && host.front() != '/' && host.find_first_of(" \t") == std::string_view::npos;
+        }
+    }
+    return false;
+}
+
+/// One document as the engine keeps it.
+struct StoredDocument {
+    std::string id;         ///< "d17": the id the API and the frontend use
+    std::string source_id;
+    ingest::ExtractedDocument data;
+    std::string path;       ///< files and notes
+    std::string url;        ///< web pages
+    std::string original;   ///< original file's name in files/ ("" for web pages)
+    index::DocId doc = 0;   ///< internal id in the index; rebuilt on every start
+};
+
+/// One file waiting to be (re)read by the background thread.
+struct PendingFile {
+    std::string document_id;
+    std::string path;
+    std::string original;
+};
+
+}  // namespace
+
+// ── All engine data ─────────────────────────────────────────────────────────
+
+struct Engine::State {
+    EngineOptions options;
+    fs::path files_dir;
+    fs::path sources_dir;
+
+    /// Many readers (searches) at once, or one writer.
+    mutable std::shared_mutex mutex;
+
+    index::InvertedIndex index;
+    std::vector<Source> sources;  // newest first
+    std::unordered_map<std::string, StoredDocument> documents;      // by document id
+    std::unordered_map<index::DocId, std::string> document_by_doc;  // index id -> document id
+    /// Bumped on every reindex/remove, so an outdated background job knows
+    /// its result is no longer wanted.
+    std::unordered_map<std::string, std::uint64_t> generations;
+    std::uint64_t next_source = 1;
+    std::uint64_t next_document = 1;
+
+    /// Background jobs (run on the worker thread, defined below).
+    void index_files(const std::string& source_id, std::uint64_t generation, const std::vector<PendingFile>& files);
+    void crawl_site(const std::string& source_id, std::uint64_t generation, std::stop_token stop);
+
+    /// Declared LAST so it is destroyed FIRST: its jobs use everything above.
+    Worker worker;
+
+    // Every method below expects the caller to hold the right lock.
+
+    Source* find_source(const std::string& id) {
+        auto it = std::ranges::find(sources, id, &Source::id);
+        return it == sources.end() ? nullptr : &*it;
+    }
+    const Source* find_source(const std::string& id) const {
+        auto it = std::ranges::find(sources, id, &Source::id);
+        return it == sources.end() ? nullptr : &*it;
+    }
+
+    std::string new_document_id() { return "d" + std::to_string(next_document++); }
+
+    /// Puts a document into the index and the maps.
+    void add_document(StoredDocument doc) {
+        doc.doc = index.add_document(doc.data.title + "\n" + doc.data.plain);
+        document_by_doc[doc.doc] = doc.id;
+        std::string id = doc.id;
+        documents[id] = std::move(doc);
+    }
+
+    /// Takes every document of a source out of the index and the maps.
+    void remove_documents_of(const std::string& source_id) {
+        for (auto it = documents.begin(); it != documents.end();) {
+            if (it->second.source_id == source_id) {
+                index.remove_document(it->second.doc);
+                document_by_doc.erase(it->second.doc);
+                it = documents.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    std::vector<const StoredDocument*> documents_of(const std::string& source_id) const {
+        std::vector<const StoredDocument*> out;
+        for (const auto& [id, doc] : documents) {
+            if (doc.source_id == source_id) out.push_back(&doc);
+        }
+        return out;
+    }
+
+    // ── Saving to disk ───────────────────────────────────────────────────────
+    //
+    // data_dir/state.json            id counters + every source
+    // data_dir/sources/<id>.json     the documents of one source
+    // data_dir/files/<doc id>.<ext>  original uploaded files
+
+    void save_state() const {
+        json j;
+        j["nextSource"] = next_source;
+        j["nextDocument"] = next_document;
+        j["sources"] = json::array();
+        for (const Source& s : sources) {
+            j["sources"].push_back({
+                {"id", s.id}, {"name", s.name}, {"kind", to_string(s.kind)}, {"status", to_string(s.status)},
+                {"documentCount", s.document_count}, {"createdAt", s.created_at}, {"error", s.error},
+                {"url", s.url}, {"maxPages", s.max_pages}, {"vaultName", s.vault_name},
+            });
+        }
+        write_atomic(options.data_dir / "state.json", j.dump(2));
+    }
+
+    void save_documents(const std::string& source_id) const {
+        json list = json::array();
+        for (const StoredDocument* doc : documents_of(source_id)) {
+            list.push_back({
+                {"id", doc->id}, {"title", doc->data.title}, {"content", doc->data.content},
+                {"plain", doc->data.plain}, {"type", ingest::to_string(doc->data.type)},
+                {"pageStarts", doc->data.page_starts}, {"path", doc->path}, {"url", doc->url},
+                {"original", doc->original},
+            });
+        }
+        write_atomic(sources_dir / (source_id + ".json"), json{{"documents", list}}.dump());
+    }
+
+    void load() {
+        const fs::path state_file = options.data_dir / "state.json";
+        if (!fs::exists(state_file)) return;
+
+        const json j = json::parse(read_file(state_file));
+        next_source = j.value("nextSource", std::uint64_t{1});
+        next_document = j.value("nextDocument", std::uint64_t{1});
+
+        bool changed = false;
+        for (const json& js : j.at("sources")) {
+            Source s;
+            s.id = js.at("id");
+            s.name = js.value("name", "");
+            s.kind = parse_source_kind(js.value("kind", "files")).value_or(SourceKind::files);
+            s.status = parse_status(js.value("status", "failed")).value_or(SourceStatus::failed);
+            s.document_count = js.value("documentCount", std::size_t{0});
+            s.created_at = js.value("createdAt", "");
+            s.error = js.value("error", "");
+            s.url = js.value("url", "");
+            s.max_pages = js.value("maxPages", 0);
+            s.vault_name = js.value("vaultName", "");
+
+            const fs::path docs_file = sources_dir / (s.id + ".json");
+            if (fs::exists(docs_file)) {
+                // Keep the parsed JSON in a variable. Writing
+                //   for (x : json::parse(...).at("documents"))
+                // would loop over a part of a temporary that is already
+                // destroyed when the loop starts (a use-after-free that
+                // AddressSanitizer caught here).
+                const json saved = json::parse(read_file(docs_file));
+                for (const json& jd : saved.at("documents")) {
+                    StoredDocument doc;
+                    doc.id = jd.at("id");
+                    doc.source_id = s.id;
+                    doc.data.title = jd.value("title", "");
+                    doc.data.content = jd.value("content", "");
+                    doc.data.plain = jd.value("plain", "");
+                    doc.data.type = parse_document_type(jd.value("type", "text")).value_or(ingest::DocumentType::text);
+                    doc.data.page_starts = jd.value("pageStarts", std::vector<std::size_t>{});
+                    doc.path = jd.value("path", "");
+                    doc.url = jd.value("url", "");
+                    doc.original = jd.value("original", "");
+                    add_document(std::move(doc));
+                }
+            }
+            if (s.status == SourceStatus::indexing) {
+                // The server stopped in the middle of indexing this source.
+                s.status = SourceStatus::failed;
+                s.error = "Indexing was interrupted when the server stopped. Use Re-index.";
+                changed = true;
+            }
+            s.document_count = documents_of(s.id).size();
+            sources.push_back(std::move(s));
+        }
+        if (changed) save_state();
+    }
+};
+
+// ── Background jobs ─────────────────────────────────────────────────────────
+
+/// Background job: read files (outside the lock), then swap them into the
+/// index (inside the lock), unless the source changed in the meantime.
+void Engine::State::index_files(const std::string& source_id, std::uint64_t generation,
+                                const std::vector<PendingFile>& files) {
+    State& state = *this;
+    std::vector<StoredDocument> ready;
+    std::string first_error;
+
+    for (const PendingFile& file : files) {
+        try {
+            const std::string bytes = read_file(state.files_dir / file.original);
+            StoredDocument doc;
+            doc.id = file.document_id;
+            doc.source_id = source_id;
+            doc.data = ingest::extract(file.path, bytes);
+            doc.path = file.path;
+            doc.original = file.original;
+            ready.push_back(std::move(doc));
+        } catch (const std::exception& e) {
+            if (first_error.empty()) first_error = e.what();
+        }
+    }
+
+    std::unique_lock lock(state.mutex);
+    Source* source = state.find_source(source_id);
+    if (!source || state.generations[source_id] != generation) {
+        return;  // deleted or re-indexed meanwhile: this result is outdated
+    }
+    state.remove_documents_of(source_id);
+    for (StoredDocument& doc : ready) {
+        state.add_document(std::move(doc));
+    }
+    source->document_count = ready.size();
+    if (ready.empty()) {
+        source->status = SourceStatus::failed;
+        source->error = "None of the files could be read. " + first_error;
+    } else {
+        source->status = SourceStatus::ready;
+        source->error.clear();
+    }
+    state.save_documents(source_id);
+    state.save_state();
+}
+
+/// Background job: crawl a site and add its pages as they arrive.
+void Engine::State::crawl_site(const std::string& source_id, std::uint64_t generation, std::stop_token stop) {
+    State& state = *this;
+    CrawlRequest request;
+    {
+        std::unique_lock lock(state.mutex);
+        Source* source = state.find_source(source_id);
+        if (!source || state.generations[source_id] != generation) return;
+        state.remove_documents_of(source_id);  // a re-crawl replaces the old pages
+        source->document_count = 0;
+        request = CrawlRequest{.start_url = source->url, .max_pages = source->max_pages};
+    }
+
+    std::string error;
+    try {
+        state.options.crawl(request, stop, [&](CrawledPage page) {
+            std::unique_lock lock(state.mutex);
+            Source* source = state.find_source(source_id);
+            if (!source || state.generations[source_id] != generation) {
+                return false;  // removed or restarted: stop crawling
+            }
+            StoredDocument doc;
+            doc.id = state.new_document_id();
+            doc.source_id = source_id;
+            doc.data.title = page.title.empty() ? page.url : page.title;
+            doc.data.content = text::sanitize_utf8(page.text);
+            doc.data.plain = doc.data.content;
+            doc.data.type = ingest::DocumentType::web;
+            doc.url = page.url;
+            state.add_document(std::move(doc));
+            ++source->document_count;  // the Sources page sees the count grow
+            return true;
+        });
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+
+    std::unique_lock lock(state.mutex);
+    Source* source = state.find_source(source_id);
+    if (!source || state.generations[source_id] != generation) return;
+    if (!error.empty()) {
+        source->status = SourceStatus::failed;
+        source->error = error;
+    } else if (source->document_count == 0) {
+        source->status = SourceStatus::failed;
+        source->error = "No pages could be crawled from this address.";
+    } else {
+        source->status = SourceStatus::ready;
+        source->error.clear();
+    }
+    state.save_documents(source_id);
+    state.save_state();
+}
+
+// ── Construction ────────────────────────────────────────────────────────────
+
+Engine::Engine(EngineOptions options) : state_(std::make_unique<State>()) {
+    state_->options = std::move(options);
+    state_->files_dir = state_->options.data_dir / "files";
+    state_->sources_dir = state_->options.data_dir / "sources";
+    fs::create_directories(state_->files_dir);
+    fs::create_directories(state_->sources_dir);
+    state_->load();
+}
+
+Engine::~Engine() = default;  // State's destructor stops the worker first
+
+void Engine::wait_idle() { state_->worker.wait_idle(); }
+
+// ── Sources ─────────────────────────────────────────────────────────────────
+
+std::vector<Source> Engine::list_sources() const {
+    std::shared_lock lock(state_->mutex);
+    return state_->sources;
+}
+
+Source Engine::add_upload(const std::string& name, SourceKind kind, const std::string& vault_name,
+                          std::vector<UploadedFile> files) {
+    if (kind == SourceKind::website) {
+        throw EngineError(400, "Use the website form to add a website.");
+    }
+    for (const UploadedFile& file : files) {
+        if (file.bytes.size() > kMaxFileBytes) {
+            throw EngineError(413, "File too large (max 20 MB): " + file.path);
+        }
+    }
+
+    // Keep only what this kind of source can read.
+    const std::string folder = files.empty() ? "" : root_folder(files.front().path);
+    std::vector<UploadedFile> accepted;
+    for (UploadedFile& file : files) {
+        std::ranges::replace(file.path, '\\', '/');
+        const auto type = ingest::type_from_path(file.path);
+        if (kind == SourceKind::obsidian) {
+            if (type != ingest::DocumentType::markdown || has_hidden_obsidian_folder(file.path)) continue;
+            // Paths inside the vault, without the vault's own folder.
+            if (!folder.empty() && file.path.starts_with(folder + "/")) {
+                file.path = file.path.substr(folder.size() + 1);
+            }
+        } else if (!type) {
+            continue;
+        }
+        accepted.push_back(std::move(file));
+    }
+    if (accepted.empty()) {
+        throw EngineError(400, kind == SourceKind::obsidian ? "No Markdown notes found in that folder."
+                                                            : "No supported files (PDF, TXT, MD).");
+    }
+
+    Source source;
+    std::vector<PendingFile> pending;
+    std::uint64_t generation = 0;
+    {
+        std::unique_lock lock(state_->mutex);
+        source.id = "s" + std::to_string(state_->next_source++);
+        source.name = trim(name);
+        if (source.name.empty()) source.name = folder.empty() ? "Uploaded files" : folder;
+        source.kind = kind;
+        source.status = SourceStatus::indexing;
+        source.created_at = now_iso();
+        if (kind == SourceKind::obsidian) {
+            source.vault_name = trim(vault_name);
+            if (source.vault_name.empty()) source.vault_name = folder.empty() ? source.name : folder;
+        }
+        for (const UploadedFile& file : accepted) {
+            const std::string id = state_->new_document_id();
+            pending.push_back({.document_id = id, .path = file.path, .original = id + lowercase_extension(file.path)});
+        }
+        state_->sources.insert(state_->sources.begin(), source);
+        generation = state_->generations[source.id];
+        state_->save_state();
+    }
+
+    // Keep the originals: needed to re-index, and to open PDFs later.
+    for (std::size_t i = 0; i < accepted.size(); ++i) {
+        write_atomic(state_->files_dir / pending[i].original, accepted[i].bytes);
+    }
+
+    State& state = *state_;
+    state_->worker.push([&state, id = source.id, generation, pending](std::stop_token) {
+        state.index_files(id, generation, pending);
+    });
+    return source;
+}
+
+Source Engine::add_website(const std::string& name, const std::string& url, int max_pages) {
+    if (!state_->options.crawl) {
+        throw EngineError(501, "Website crawling is not available on this server.");
+    }
+    const std::string clean_url = trim(url);
+    if (!looks_like_http_url(clean_url)) {
+        throw EngineError(400, "Only http:// and https:// addresses can be crawled.");
+    }
+    if (max_pages < 1 || max_pages > kMaxPagesLimit) {
+        throw EngineError(400, std::format("Max pages must be between 1 and {}.", kMaxPagesLimit));
+    }
+
+    Source source;
+    std::uint64_t generation = 0;
+    {
+        std::unique_lock lock(state_->mutex);
+        source.id = "s" + std::to_string(state_->next_source++);
+        source.name = trim(name);
+        if (source.name.empty()) {
+            const auto host_start = clean_url.find("//") + 2;
+            source.name = clean_url.substr(host_start, clean_url.find('/', host_start) - host_start);
+        }
+        source.kind = SourceKind::website;
+        source.status = SourceStatus::indexing;
+        source.created_at = now_iso();
+        source.url = clean_url;
+        source.max_pages = max_pages;
+        state_->sources.insert(state_->sources.begin(), source);
+        generation = state_->generations[source.id];
+        state_->save_state();
+    }
+
+    State& state = *state_;
+    state_->worker.push([&state, id = source.id, generation](std::stop_token stop) {
+        state.crawl_site(id, generation, stop);
+    });
+    return source;
+}
+
+Source Engine::reindex(const std::string& source_id) {
+    std::unique_lock lock(state_->mutex);
+    Source* source = state_->find_source(source_id);
+    if (!source) throw EngineError(404, "Source not found");
+    if (source->kind == SourceKind::website && !state_->options.crawl) {
+        throw EngineError(501, "Website crawling is not available on this server.");
+    }
+
+    const std::uint64_t generation = ++state_->generations[source_id];
+    source->status = SourceStatus::indexing;
+    source->error.clear();
+    state_->save_state();
+
+    State& state = *state_;
+    if (source->kind == SourceKind::website) {
+        state_->worker.push([&state, id = source_id, generation](std::stop_token stop) {
+            state.crawl_site(id, generation, stop);
+        });
+    } else {
+        std::vector<PendingFile> pending;
+        for (const StoredDocument* doc : state_->documents_of(source_id)) {
+            pending.push_back({.document_id = doc->id, .path = doc->path, .original = doc->original});
+        }
+        // Originals of files that failed last time are still on disk under
+        // their document ids, but we no longer know their paths; they stay
+        // failed. Every readable file keeps its id, so links keep working.
+        state_->worker.push([&state, id = source_id, generation, pending](std::stop_token) {
+            state.index_files(id, generation, pending);
+        });
+    }
+    return *source;
+}
+
+void Engine::remove(const std::string& source_id) {
+    std::vector<fs::path> originals;
+    {
+        std::unique_lock lock(state_->mutex);
+        if (!state_->find_source(source_id)) throw EngineError(404, "Source not found");
+        for (const StoredDocument* doc : state_->documents_of(source_id)) {
+            if (!doc->original.empty()) originals.push_back(state_->files_dir / doc->original);
+        }
+        state_->remove_documents_of(source_id);
+        std::erase_if(state_->sources, [&](const Source& s) { return s.id == source_id; });
+        ++state_->generations[source_id];  // a running job for it will discard its result
+        state_->save_state();
+    }
+    std::error_code ignored;
+    fs::remove(state_->sources_dir / (source_id + ".json"), ignored);
+    for (const fs::path& path : originals) fs::remove(path, ignored);
+}
+
+// ── Reading ─────────────────────────────────────────────────────────────────
+
+namespace {
+
+SourceRef ref_of(const Source& s) {
+    return SourceRef{.id = s.id, .name = s.name, .kind = s.kind, .vault_name = s.vault_name};
+}
+
+Location location_of(const StoredDocument& doc, std::size_t match_offset) {
+    Location location;
+    location.type = std::string(ingest::to_string(doc.data.type));
+    location.path = doc.path;
+    location.url = doc.url;
+    if (doc.data.type == ingest::DocumentType::pdf) {
+        location.page = doc.data.page_at(match_offset);
+    }
+    return location;
+}
+
+}  // namespace
+
+SearchResponse Engine::search(const SearchRequest& request) const {
+    const auto started = std::chrono::steady_clock::now();
+
+    SearchResponse response;
+    response.page = std::max<std::size_t>(1, request.page);
+    response.page_size = std::clamp<std::size_t>(request.page_size, 1, 50);
+
+    std::vector<ranking::QueryTerm> terms;
+    for (std::string& word : query_words(request.q)) {
+        terms.push_back(ranking::QueryTerm{.term = std::move(word), .weight = 1.0, .label = {}});
+    }
+
+    std::shared_lock lock(state_->mutex);
+
+    if (!terms.empty()) {
+        const ranking::Bm25Ranker ranker(state_->index, state_->options.bm25);
+        const auto scored = ranker.rank_terms(terms);
+
+        TermSet highlight_terms;
+        for (const auto& t : terms) highlight_terms.insert(t.term);
+
+        // Only documents of ready sources (and of the chosen source, if any).
+        std::unordered_map<std::string, const Source*> sources;
+        for (const Source& s : state_->sources) sources[s.id] = &s;
+
+        std::vector<std::pair<const ranking::ScoredDocument*, const StoredDocument*>> matches;
+        for (const auto& result : scored) {
+            const auto& doc = state_->documents.at(state_->document_by_doc.at(result.doc));
+            const auto source = sources.find(doc.source_id);
+            if (source == sources.end() || source->second->status != SourceStatus::ready) continue;
+            if (!request.source.empty() && doc.source_id != request.source) continue;
+            matches.emplace_back(&result, &doc);
+        }
+
+        response.total = matches.size();
+        const std::size_t first = (response.page - 1) * response.page_size;
+        for (std::size_t i = first; i < matches.size() && i < first + response.page_size; ++i) {
+            const auto& [scored_doc, doc] = matches[i];
+
+            SearchResult result;
+            result.id = doc->id;
+            result.title = doc->data.title;
+            result.score = scored_doc->score;
+            result.source = ref_of(*sources.at(doc->source_id));
+
+            const Snippet snippet = make_snippet(doc->data.plain, highlight_terms);
+            result.snippet = snippet.text;
+            result.location = location_of(*doc, snippet.match_offset);
+            for (const Range& r : find_highlights(result.title, highlight_terms)) {
+                result.highlights.push_back({.field = "title", .range = r});
+            }
+            for (const Range& r : snippet.highlights) {
+                result.highlights.push_back({.field = "snippet", .range = r});
+            }
+
+            if (request.explain) {
+                for (const auto& part : scored_doc->contributions) {
+                    std::string detail = std::format("tf={}, idf={:.2f}", part.tf, part.idf);
+                    if (part.weight < 1.0) detail += std::format(", weight={:.2f}", part.weight);
+                    result.explanation.push_back(
+                        {.label = std::format("BM25: '{}'", part.label), .value = part.value, .detail = detail});
+                }
+            }
+            response.results.push_back(std::move(result));
+        }
+    }
+
+    response.took_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    return response;
+}
+
+DocumentView Engine::document(const std::string& id, std::string_view q) const {
+    std::shared_lock lock(state_->mutex);
+    const auto it = state_->documents.find(id);
+    if (it == state_->documents.end()) throw EngineError(404, "Document not found");
+    const StoredDocument& doc = it->second;
+    const Source* source = state_->find_source(doc.source_id);
+    if (!source) throw EngineError(404, "Document not found");
+
+    TermSet terms;
+    for (std::string& word : query_words(q)) terms.insert(std::move(word));
+
+    DocumentView view;
+    view.id = doc.id;
+    view.title = doc.data.title;
+    view.source = ref_of(*source);
+    view.location = location_of(doc, make_snippet(doc.data.plain, terms).match_offset);
+    view.content = doc.data.content;
+    view.highlights = find_highlights(doc.data.content, terms);
+    view.has_file = doc.data.type == ingest::DocumentType::pdf && !doc.original.empty();
+    return view;
+}
+
+StoredFile Engine::document_file(const std::string& id) const {
+    std::shared_lock lock(state_->mutex);
+    const auto it = state_->documents.find(id);
+    if (it == state_->documents.end() || it->second.original.empty()) {
+        throw EngineError(404, "File not found");
+    }
+    const StoredDocument& doc = it->second;
+    const char* type = doc.data.type == ingest::DocumentType::pdf        ? "application/pdf"
+                       : doc.data.type == ingest::DocumentType::markdown ? "text/markdown; charset=utf-8"
+                                                                         : "text/plain; charset=utf-8";
+    return StoredFile{.path = (state_->files_dir / doc.original).string(), .content_type = type};
+}
+
+}  // namespace search::engine

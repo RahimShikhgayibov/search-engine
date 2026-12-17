@@ -212,3 +212,19 @@ TEST(Bm25, FollowsTheIndexWhenDocumentsAreRemoved) {
 
     EXPECT_EQ(order(ranker.rank("alpha beta")), (Ids{b}));
 }
+
+TEST(Bm25, WeightsScaleATermsShareOfTheScore) {
+    InvertedIndex index;
+    index.add_document("fuzzy search");
+    index.add_document("other text");
+    const Bm25Ranker ranker(index);
+
+    const auto full = ranker.rank_terms({{.term = "fuzzy", .weight = 1.0, .label = ""}});
+    const auto half = ranker.rank_terms({{.term = "fuzzy", .weight = 0.5, .label = "fuzzy (for fuzy)"}});
+
+    ASSERT_EQ(full.size(), 1u);
+    ASSERT_EQ(half.size(), 1u);
+    EXPECT_NEAR(half[0].score, full[0].score / 2.0, 1e-12);
+    EXPECT_EQ(half[0].contributions[0].label, "fuzzy (for fuzy)");
+    EXPECT_EQ(full[0].contributions[0].label, "fuzzy");
+}

@@ -27,10 +27,21 @@ struct Bm25Params {
 /// How much one query term added to a document's score, with the numbers
 /// behind it. The API turns these into the "Show scoring" panel.
 struct TermContribution {
-    std::string term;           ///< folded query term, e.g. "park"
+    std::string term;           ///< folded index term, e.g. "park"
+    std::string label;          ///< how to show it, e.g. "park" or "fuzzy (for fuzy)"
     std::uint32_t tf = 0;       ///< times it appears in the document
     double idf = 0.0;           ///< how rare it is across all documents
+    double weight = 1.0;        ///< 1 for exact words, less for typo matches
     double value = 0.0;         ///< its share of the score
+};
+
+/// One term to score. A plain query word has weight 1. Typo-tolerant search
+/// (step 6) adds close words ("fuzzy" for "fuzy") with a smaller weight, so
+/// an exact match always beats a guessed one.
+struct QueryTerm {
+    std::string term;   ///< folded index term
+    double weight = 1.0;
+    std::string label;  ///< empty = use `term`
 };
 
 /// One search result before it is turned into JSON.
@@ -64,6 +75,11 @@ public:
     /// `limit` keeps only the best N, which is cheaper than sorting all.
     [[nodiscard]] std::vector<ScoredDocument> rank(std::string_view query,
                                                    std::size_t limit = std::numeric_limits<std::size_t>::max()) const;
+
+    /// Same, for terms already folded and weighted (see QueryTerm).
+    /// A term's part of the score is multiplied by its weight.
+    [[nodiscard]] std::vector<ScoredDocument> rank_terms(const std::vector<QueryTerm>& terms,
+                                                         std::size_t limit = std::numeric_limits<std::size_t>::max()) const;
 
     /// Inverse document frequency of a folded term (0 if it appears nowhere).
     [[nodiscard]] double idf(std::string_view term) const;
