@@ -62,7 +62,7 @@ when CI is green.
 | Stage | Item                                                            | Status  |
 |-------|-----------------------------------------------------------------|---------|
 | 1     | Title boost: a query word in the title adds `boost × idf`       | Done    |
-| 1     | Phrase search: `"binary search"` checks word positions          | Planned |
+| 1     | Phrase search: `"binary search"` checks word positions          | Done    |
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Planned |
 | 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Planned |
 | 2     | Obsidian live sync: watch a local folder with `inotify`         | Planned |
@@ -375,4 +375,13 @@ when CI is green.
   title and body, so a phrase never spans both.
 - BM25 adds `title_boost × idf` (default 1, × weight for typo matches) and
   shows it as its own `... in title` line in the scoring panel.
+
+### 2026-12-17 · Stage 1: phrase search
+- `split_query` cuts the query at quotes (" “ ” « »); an unclosed quote is
+  plain words, so typing `"binary se` does not empty the results.
+- `InvertedIndex::match_phrase`: AND of the words first, then for each
+  position p of the first word, word i must be at p + i (binary search in
+  the sorted positions).
+- Phrase words are scored like other words but never typo-guessed;
+  did-you-mean keeps the quotes. The snippet starts at the phrase.
 

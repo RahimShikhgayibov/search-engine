@@ -197,6 +197,63 @@ std::vector<DocId> InvertedIndex::match_any(std::string_view query) const {
     return result;
 }
 
+std::vector<DocId> InvertedIndex::match_phrase(std::string_view phrase) const {
+    std::vector<std::string> terms;
+    for (const text::Token& token : text::tokenize(phrase)) {
+        terms.push_back(token.term);  // no de-duplication: order and repeats matter
+    }
+    return match_phrase(terms);
+}
+
+std::vector<DocId> InvertedIndex::match_phrase(const std::vector<std::string>& terms) const {
+    if (terms.empty()) {
+        return {};
+    }
+
+    // 1. Documents that contain every word at all (the AND from match_all),
+    //    rarest word first. Only these can contain the phrase.
+    std::vector<const std::vector<Posting>*> lists;  // lists[i] belongs to terms[i]
+    for (const std::string& term : terms) {
+        const std::vector<Posting>& list = postings(term);
+        if (list.empty()) {
+            return {};
+        }
+        lists.push_back(&list);
+    }
+    std::vector<const std::vector<Posting>*> by_size = lists;
+    std::sort(by_size.begin(), by_size.end(), [](const auto* a, const auto* b) { return a->size() < b->size(); });
+    std::vector<DocId> candidates = doc_ids(*by_size.front());
+    for (std::size_t k = 1; k < by_size.size() && !candidates.empty(); ++k) {
+        candidates = intersect(candidates, doc_ids(*by_size[k]));
+    }
+
+    // 2. In each candidate, try every place the first word appears: word i
+    //    of the phrase must then be at position p + i. Positions are sorted,
+    //    so each check is a binary search.
+    auto posting_of = [](const std::vector<Posting>& list, DocId doc) -> const Posting& {
+        return *std::lower_bound(list.begin(), list.end(), doc,
+                                 [](const Posting& posting, DocId id) { return posting.doc < id; });
+    };
+    std::vector<DocId> result;
+    for (const DocId doc : candidates) {
+        std::vector<const std::vector<std::uint32_t>*> positions;
+        for (const auto* list : lists) {
+            positions.push_back(&posting_of(*list, doc).positions);  // present: doc is in every list
+        }
+        const bool found = std::ranges::any_of(*positions.front(), [&](std::uint32_t start) {
+            for (std::size_t i = 1; i < positions.size(); ++i) {
+                const auto wanted = start + static_cast<std::uint32_t>(i);
+                if (!std::binary_search(positions[i]->begin(), positions[i]->end(), wanted)) return false;
+            }
+            return true;
+        });
+        if (found) {
+            result.push_back(doc);
+        }
+    }
+    return result;
+}
+
 void InvertedIndex::for_each_term(const std::function<void(std::string_view, std::size_t)>& visit) const {
     for (const auto& [term, list] : postings_) {
         visit(term, list.size());

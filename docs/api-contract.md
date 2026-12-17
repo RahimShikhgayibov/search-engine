@@ -49,6 +49,12 @@ must allow its origin (e.g. `http://localhost:5173`).
 | `explain`  | bool   | no       | `false` | Add `explanation` to each result.      |
 | `source`   | string | no       |         | Only search this source id.            |
 
+**Phrases.** Words in double quotes (`"`, `“ ”` or `« »`) must appear next to
+each other, in that order: `"binary search" trie` finds documents with the
+phrase "binary search", ranked by all three words. Quoted words are not
+typo-corrected (quotes mean "exactly this"); `didYouMean` still suggests a
+fix and keeps the quotes. An unclosed quote is ignored (plain words).
+
 ### Response `200 OK`
 
 ```json

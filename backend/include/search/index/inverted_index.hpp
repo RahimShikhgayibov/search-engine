@@ -84,6 +84,20 @@ public:
     /// Documents that contain AT LEAST ONE word of the query (OR), ascending.
     [[nodiscard]] std::vector<DocId> match_any(std::string_view query) const;
 
+    /// Documents where the words of `phrase` appear next to each other, in
+    /// this order (phrase search), ascending. Uses the stored positions:
+    ///
+    ///   "binary search":  binary at {4, 9},  search at {10}
+    ///   4 + 1 = 5 is not a position of search;  9 + 1 = 10 is  ->  match
+    ///
+    /// The phrase is tokenized and folded like documents are; repeated
+    /// words count ("new new york" needs "new" twice in a row).
+    /// An empty phrase matches nothing.
+    [[nodiscard]] std::vector<DocId> match_phrase(std::string_view phrase) const;
+
+    /// Same, for terms already folded.
+    [[nodiscard]] std::vector<DocId> match_phrase(const std::vector<std::string>& terms) const;
+
     /// Number of words in a document (0 for unknown/removed documents).
     /// Ranking (BM25, step 3) uses it: a match in a short text counts more.
     [[nodiscard]] std::uint32_t document_length(DocId doc) const;

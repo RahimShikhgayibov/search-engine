@@ -61,6 +61,7 @@ add_library(search_core
     src/ranking/bm25.cpp
     src/engine/engine.cpp
     src/engine/highlighting.cpp
+    src/engine/query.cpp
     src/fuzzy/levenshtein.cpp
     src/fuzzy/vocabulary.cpp
     src/crawl/url.cpp
@@ -99,6 +100,7 @@ if(SEARCH_BUILD_TESTS)
         tests/index/inverted_index_test.cpp
         tests/ranking/bm25_test.cpp
         tests/engine/highlighting_test.cpp
+        tests/engine/query_test.cpp
         tests/engine/engine_test.cpp
         tests/fuzzy/fuzzy_test.cpp
         tests/crawl/crawl_units_test.cpp
