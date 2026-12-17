@@ -72,7 +72,7 @@ struct EngineTest : ::testing::Test {
                                   {
                                       {.path = "notes.txt", .bytes = "Binary search halves the range."},
                                       {.path = "Şəhər.md", .bytes = "# Şəhər\n\nBakı **gözəl** şəhərdir."},
-                                      {.path = "lecture.pdf", .bytes = search::testing::make_pdf({"Intro", "BM25 ranking explained"})},
+                                      {.path = "lecture.pdf", .bytes = search::testing::make_pdf({"Introduction to the course", "BM25 ranking explained"})},
                                       {.path = "photo.png", .bytes = "not a document"},
                                   });
     }
@@ -104,12 +104,14 @@ TEST_F(EngineTest, RejectsUploadsWithNothingUsable) {
     }
 }
 
-TEST_F(EngineTest, RejectsFilesOver20Megabytes) {
+TEST_F(EngineTest, RejectsFilesOver100Megabytes) {
     try {
-        (void)engine->add_upload("x", SourceKind::files, "", {{.path = "big.txt", .bytes = std::string(20 * 1024 * 1024 + 1, 'a')}});
+        (void)engine->add_upload("x", SourceKind::files, "",
+                                 {{.path = "big.pdf", .bytes = std::string(std::size_t{100} * 1024 * 1024 + 1, 'a')}});
         FAIL() << "expected an error";
     } catch (const EngineError& e) {
         EXPECT_EQ(e.status(), 413);
+        EXPECT_NE(std::string(e.what()).find("max 100 MB"), std::string::npos) << e.what();
     }
 }
 
@@ -384,6 +386,94 @@ TEST_F(EngineTest, EverythingSurvivesARestart) {
     const Source next = engine->add_upload("n", SourceKind::files, "", {{.path = "n.txt", .bytes = "new"}});
     EXPECT_NE(next.id, sources[0].id);
     engine->wait_idle();
+}
+
+// ── Warnings: no silent "Ready" ──────────────────────────────────────────────
+
+TEST_F(EngineTest, AScannedPdfIsReportedNotSilentlyReady) {
+    // A "scanned" PDF: 3 pages, only page numbers come out as text.
+    engine->add_upload("Course", SourceKind::files, "",
+                       {{.path = "notes.txt", .bytes = "Binary search halves the range."},
+                        {.path = "scan.pdf", .bytes = search::testing::make_pdf({"1", "2", "3"})}});
+    engine->wait_idle();
+
+    const Source source = engine->list_sources()[0];
+
+    EXPECT_EQ(source.status, SourceStatus::ready);  // notes.txt is searchable
+    EXPECT_EQ(source.document_count, 2u);
+    EXPECT_EQ(source.warning,
+              "1 PDF has (almost) no text to search (scanned pages? Text recognition is not supported yet): "
+              "scan.pdf.");
+}
+
+TEST_F(EngineTest, PdfsWithRealTextGiveNoWarning) {
+    upload_notes();  // lecture.pdf: 7 words on 2 pages
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->list_sources()[0].warning, "");
+}
+
+TEST_F(EngineTest, OnlyScannedPdfsMeanFailed) {
+    engine->add_upload("Scans", SourceKind::files, "",
+                       {{.path = "a.pdf", .bytes = search::testing::make_pdf({"", ""})},
+                        {.path = "b.pdf", .bytes = search::testing::make_pdf({"7"})}});
+    engine->wait_idle();
+
+    const Source source = engine->list_sources()[0];
+
+    EXPECT_EQ(source.status, SourceStatus::failed);
+    EXPECT_TRUE(source.error.starts_with("No text found to search. 2 PDFs have (almost) no text")) << source.error;
+    EXPECT_NE(source.error.find("a.pdf, b.pdf"), std::string::npos) << source.error;
+    EXPECT_EQ(source.warning, "");
+}
+
+TEST_F(EngineTest, UnreadableFilesAreReportedToo) {
+    engine->add_upload("Course", SourceKind::files, "",
+                       {{.path = "notes.txt", .bytes = "Binary search."},
+                        {.path = "broken.pdf", .bytes = "this is not a PDF"}});
+    engine->wait_idle();
+
+    const Source source = engine->list_sources()[0];
+
+    EXPECT_EQ(source.status, SourceStatus::ready);
+    EXPECT_EQ(source.document_count, 1u);
+    EXPECT_TRUE(source.warning.starts_with("1 file could not be read: broken.pdf (")) << source.warning;
+}
+
+TEST_F(EngineTest, LongListsOfFilesAreShortened) {
+    std::vector<UploadedFile> files{{.path = "ok.txt", .bytes = "text"}};
+    for (const char* name : {"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"}) {
+        files.push_back({.path = name, .bytes = search::testing::make_pdf({""})});
+    }
+    engine->add_upload("Many", SourceKind::files, "", std::move(files));
+    engine->wait_idle();
+
+    EXPECT_NE(engine->list_sources()[0].warning.find("5 PDFs have (almost) no text"), std::string::npos);
+    EXPECT_NE(engine->list_sources()[0].warning.find(": a.pdf, b.pdf, c.pdf and 2 more."), std::string::npos)
+        << engine->list_sources()[0].warning;
+}
+
+TEST_F(EngineTest, EmptyNotesAreNormalNotAWarning) {
+    engine->add_upload("Vault", SourceKind::obsidian, "",
+                       {{.path = "Vault/Idea.md", .bytes = "An idea."}, {.path = "Vault/Empty.md", .bytes = ""}});
+    engine->wait_idle();
+
+    EXPECT_EQ(engine->list_sources()[0].status, SourceStatus::ready);
+    EXPECT_EQ(engine->list_sources()[0].warning, "");
+}
+
+TEST_F(EngineTest, WarningsSurviveARestart) {
+    engine->add_upload("Course", SourceKind::files, "",
+                       {{.path = "notes.txt", .bytes = "Binary search."},
+                        {.path = "scan.pdf", .bytes = search::testing::make_pdf({""})}});
+    engine->wait_idle();
+    const std::string warning = engine->list_sources()[0].warning;
+    ASSERT_FALSE(warning.empty());
+
+    engine.reset();
+    engine = make_engine();
+
+    EXPECT_EQ(engine->list_sources()[0].warning, warning);
 }
 
 // ── Websites ─────────────────────────────────────────────────────────────────

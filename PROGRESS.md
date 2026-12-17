@@ -64,7 +64,7 @@ when CI is green.
 | 1     | Title boost: a query word in the title adds `boost × idf`       | Done    |
 | 1     | Phrase search: `"binary search"` checks word positions          | Done    |
 | 1     | Damerau-Levenshtein: a swap of two letters is one typo          | Done    |
-| 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Planned |
+| 1     | PDFs: 100 MB limit, warning for PDFs with no text (scanned)     | Done    |
 | 2     | Obsidian live sync: watch a local folder with `inotify`         | Planned |
 | 3     | Stemming: English (Snowball/Porter) first, then Azerbaijani with its own test set | Planned |
 
@@ -392,4 +392,14 @@ when CI is green.
 - A randomized test (300 words, 200 queries, distances 0–2) checks that the
   trie finds exactly what comparing every word finds, with the same
   distances.
+
+### 2026-12-17 · Stage 1: PDF limit and warnings
+- 100 MB per file (backend, frontend filter, mock, contract).
+- New `Source.warning` (saved in state.json, sent only when `ready`):
+  PDFs with fewer than 3 words per page ("(almost) no text", likely
+  scanned) and files that could not be read are named, at most 3 then
+  "and N more". All PDFs without text -> `failed`. Empty Markdown notes
+  are normal in a vault and never flagged. Words are counted while reading,
+  outside the lock.
+- Sources page: amber "Ready, with warnings" badge and the warning text.
 

@@ -43,6 +43,9 @@ struct Source {
     std::size_t document_count = 0;
     std::string created_at;  ///< ISO 8601, UTC
     std::string error;       ///< only when failed
+    /// Ready, but something is worth knowing: files that could not be read,
+    /// or PDFs with no text (scanned pages). Empty = nothing to report.
+    std::string warning;
     std::string url;         ///< website only
     int max_pages = 0;       ///< website only
     std::string vault_name;  ///< obsidian only

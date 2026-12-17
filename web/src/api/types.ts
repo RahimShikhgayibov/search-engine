@@ -38,6 +38,11 @@ export interface Source {
   createdAt: string
   /** Why indexing failed. Only when status is "failed". */
   error?: string
+  /**
+   * Ready, but worth knowing: files that could not be read, or PDFs with
+   * (almost) no text, e.g. scanned pages. Only when status is "ready".
+   */
+  warning?: string
   /** website only: where the crawl starts. */
   url?: string
   /** website only: crawl stops after this many pages. */

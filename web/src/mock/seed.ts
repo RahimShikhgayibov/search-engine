@@ -24,6 +24,8 @@ export const seedSources: Source[] = [
     status: 'ready',
     documentCount: 4,
     createdAt: created,
+    warning:
+      '1 PDF has (almost) no text to search (scanned pages? Text recognition is not supported yet): Scanned handout.pdf.',
   },
   {
     id: 'src-site',

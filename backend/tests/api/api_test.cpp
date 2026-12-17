@@ -127,7 +127,7 @@ TEST_F(ApiTest, DidYouMeanAndSuggestions) {
 }
 
 TEST_F(ApiTest, PdfsCanBeOpenedAtTheirPage) {
-    upload("files", {file("lecture.pdf", search::testing::make_pdf({"Intro", "BM25 explained"}))});
+    upload("files", {file("lecture.pdf", search::testing::make_pdf({"Introduction to the course", "BM25 explained"}))});
 
     const json result = get_json("/api/search?q=bm25")["results"][0];
     EXPECT_EQ(result["location"]["page"], 2);
@@ -152,6 +152,18 @@ TEST_F(ApiTest, ObsidianVaults) {
     const json result = get_json("/api/search?q=lateral")["results"][0];
     EXPECT_EQ(result["source"]["vaultName"], "Study");
     EXPECT_EQ(result["location"]["path"], "SQL/Lateral.md");
+}
+
+TEST_F(ApiTest, ReadySourcesCarryTheirWarning) {
+    upload("files", {file("notes.txt", "alpha"), file("scan.pdf", search::testing::make_pdf({""}))});
+    upload("files", {file("b.txt", "beta")});
+
+    const json sources = get_json("/api/sources")["sources"];  // newest first
+
+    ASSERT_EQ(sources.size(), 2u);
+    EXPECT_FALSE(sources[0].contains("warning"));  // nothing to report: no field
+    EXPECT_EQ(sources[1]["status"], "ready");
+    EXPECT_TRUE(sources[1]["warning"].get<std::string>().starts_with("1 PDF has (almost) no text")) << sources[1];
 }
 
 TEST_F(ApiTest, SourcesListReindexAndDelete) {
